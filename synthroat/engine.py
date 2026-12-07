@@ -53,6 +53,13 @@ def default_input():
         return None
 
 
+def default_output():
+    try:
+        return sd.default.device[1]
+    except Exception:
+        return None
+
+
 class Engine:
     def __init__(self):
         self.streams = []

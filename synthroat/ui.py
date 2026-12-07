@@ -1,18 +1,18 @@
-"""メインウィンドウと設定ダイアログ。"""
+"""メインウィンドウと音声の設定ダイアログ。"""
 import json
 import os
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QLinearGradient, QColor, QPalette, QBrush
-from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QLabel,
-                               QComboBox, QPushButton, QButtonGroup, QMessageBox, QSizePolicy, QDialog)
+from PySide6.QtGui import QIcon, QFont
+from PySide6.QtWidgets import (QMainWindow, QHBoxLayout, QVBoxLayout, QGridLayout, QLabel, QComboBox,
+                               QPushButton, QButtonGroup, QMessageBox, QSizePolicy, QDialog)
 
 from . import theme as T
 from .dsp import MODES, WAVES, SCALES, CHORDS, NOTE_NAMES, note_name
-from .engine import Engine, list_devices, default_input
+from .engine import Engine, list_devices, default_input, default_output
 from .presets import DEFAULTS, PRESETS
-from .widgets import PowerButton, LabeledSlider, Segmented, Card
+from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
@@ -20,46 +20,44 @@ NONE_LABEL = "聞かない"
 FIXED_NOTES = list(range(36, 85))  # C2〜C6
 
 
-def shift_text(v):
-    n = int(round(v))
-    if n == 0:
-        return "そのまま"
-    if n % 12 == 0:
-        return f"{n // 12:+d} オクターブ"
-    return f"{n:+d} 半音"
+def semitones(v):
+    return f"{int(round(v)):+d} 半音"
+
+
+def two(v):
+    return f"{v:.2f}"
+
+
+def integer(v):
+    return f"{int(round(v))}"
 
 
 def percent(v):
     return f"{v:.0%}"
 
 
-class GradientLabel(QLabel):
-    """文字をシアン→マゼンタのグラデーションで塗るラベル。"""
+def decibel(v):
+    return f"{int(round(v))} dB"
 
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        g = QLinearGradient(0, 0, self.width(), 0)
-        g.setColorAt(0, QColor(T.CYAN))
-        g.setColorAt(1, QColor(T.MAGENTA))
-        pal = self.palette()
-        pal.setBrush(QPalette.WindowText, QBrush(g))
-        self.setPalette(pal)
+
+def is_cable(name):
+    return "CABLE" in name.upper()
 
 
 class DeviceDialog(QDialog):
-    """マイク・送信先・モニターを選ぶダイアログ。"""
+    """マイク・送信先・自分の声を聞くデバイスを選ぶダイアログ。"""
 
     devicesChanged = Signal()
 
-    def __init__(self, parent, monitor_slider):
+    def __init__(self, parent, monitor_row):
         super().__init__(parent)
         self.setWindowTitle("音声の設定")
         self.setStyleSheet(T.QSS)
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         lay.setSpacing(6)
-        self.cb_in, self.cb_out, self.cb_mon = QComboBox(), QComboBox(), QComboBox()
+        self.cb_in, self.cb_out, self.cb_mon = (QComboBox(objectName="deviceCombo") for _ in range(3))
         for cb in (self.cb_in, self.cb_out, self.cb_mon):
             cb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             cb.currentIndexChanged.connect(lambda *_: self.devicesChanged.emit())
@@ -76,13 +74,14 @@ class DeviceDialog(QDialog):
         field("マイク", self.cb_in)
         field("送信先", self.cb_out,
               "通常は「CABLE Input」を選びます。Discord 側の入力デバイスは「CABLE Output」にしてください。")
-        field("自分の声を聞く", self.cb_mon, "ヘッドホンを選んでください。スピーカーだと音がループします。")
-        lay.addWidget(monitor_slider)
+        field("自分の声を聞く", self.cb_mon,
+              "ノートPCのマイクとスピーカーの組み合わせだと音がループします。その場合はヘッドホンを選ぶか「聞かない」にしてください。")
+        lay.addWidget(monitor_row)
         lay.addSpacing(10)
         row = QHBoxLayout()
-        refresh = QPushButton("デバイスを再検出", objectName="ghost")
+        refresh = QPushButton("デバイスを再検出")
         refresh.clicked.connect(self.refresh)
-        close = QPushButton("閉じる", objectName="ghost")
+        close = QPushButton("閉じる")
         close.clicked.connect(self.accept)
         for b in (refresh, close):
             b.setCursor(Qt.PointingHandCursor)
@@ -101,20 +100,45 @@ class DeviceDialog(QDialog):
         keep = {cb: cb.currentText() for cb in (self.cb_in, self.cb_out, self.cb_mon)}
         self._fill(self.cb_in, ins)
         self._fill(self.cb_out, outs)
-        self._fill(self.cb_mon, outs, with_none=True)
+        self._fill(self.cb_mon, [(i, n) for i, n in outs if not is_cable(n)], with_none=True)
         for cb, t in keep.items():
             if t:
                 cb.setCurrentText(t)
         if not keep[self.cb_in]:
-            di = default_input()
-            for i in range(self.cb_in.count()):
-                if self.cb_in.itemData(i) == di:
-                    self.cb_in.setCurrentIndex(i)
+            self.select_default_input()
         if not keep[self.cb_out]:
             i = self.cable_index()
             if i is not None:
                 self.cb_out.setCurrentIndex(i)
+        if not keep[self.cb_mon]:
+            self.select_default_monitor()
         self.devicesChanged.emit()
+
+    def select_default_input(self):
+        di = default_input()
+        for i in range(self.cb_in.count()):
+            if self.cb_in.itemData(i) == di:
+                self.cb_in.setCurrentIndex(i)
+
+    def select_default_monitor(self):
+        """Windows の既定の出力（CABLE 以外）を選ぶ。既定が CABLE ならスピーカーかヘッドホンを探す。"""
+        cb = self.cb_mon
+        do = default_output()
+        for i in range(cb.count()):
+            if cb.itemData(i) is not None and cb.itemData(i) == do:
+                cb.setCurrentIndex(i)
+                return
+        best = None
+        for i in range(cb.count()):
+            n = cb.itemText(i)
+            if cb.itemData(i) is None:
+                continue
+            score = (2 if any(k in n for k in ("Speaker", "スピーカー", "Headphone", "ヘッドホン")) else 0) + \
+                    (1 if "MME" in n else 0)
+            if best is None or score > best[0]:
+                best = (score, i)
+        if best:
+            cb.setCurrentIndex(best[1])
 
     def cable_index(self):
         names = [self.cb_out.itemText(i) for i in range(self.cb_out.count())]
@@ -143,80 +167,95 @@ class MainWindow(QMainWindow):
         self.controls = {}
         self._loading = True  # 構築中は値の反映をしない
 
-        root = QWidget(objectName="root")
+        root = WoodBody()
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
-        outer.setContentsMargins(22, 16, 22, 20)
-        outer.setSpacing(14)
+        side = WoodBody.SIDE + 26
+        outer.setContentsMargins(side, 20, side, 22)
+        outer.setSpacing(16)
         outer.addLayout(self._header())
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        cols.addWidget(self._col_power(), 10)
+        cols.addWidget(self._col_voice(), 12)
+        cols.addWidget(self._col_tone(), 12)
+        outer.addLayout(cols, 1)
 
-        body = QHBoxLayout()
-        body.setSpacing(14)
-        body.addWidget(self._power_card(), 4)
-        right = QVBoxLayout()
-        right.setSpacing(14)
-        right.addWidget(self._preset_card())
-        right.addWidget(self._main_card(), 1)
-        body.addLayout(right, 7)
-        outer.addLayout(body, 1)
-
-        self.adv_btn = QPushButton("詳しい設定 ▾", objectName="ghost")
-        self.adv_btn.setCheckable(True)
-        self.adv_btn.setCursor(Qt.PointingHandCursor)
-        self.adv_btn.toggled.connect(self._toggle_advanced)
-        outer.addWidget(self.adv_btn, 0, Qt.AlignLeft)
-        self.adv = self._advanced_card()
-        self.adv.setVisible(False)
-        outer.addWidget(self.adv)
-
-        # 設定ダイアログ（デバイスはここで選ぶ）
-        self.monitor_slider = LabeledSlider("聞く音量", 0, 1.5, 0.01, "小", "大", percent)
-        self._bind("monitor", self.monitor_slider, self.monitor_slider.valueChanged)
-        self.dialog = DeviceDialog(self, self.monitor_slider)
+        self.monitor_row = FaderRow("聞く音量", 0, 1.5, 0.01, DEFAULTS["monitor"], two, "小", "大")
+        self._bind("monitor", self.monitor_row, self.monitor_row.valueChanged)
+        self.dialog = DeviceDialog(self, self.monitor_row)
         self.dialog.devicesChanged.connect(self._on_device_changed)
 
         self._load_settings()
         self._update_status()
         self.timer = QTimer(self, interval=33, timeout=self._tick)
         self.timer.start()
-        self.resize(980, 560)
+        scr = self.screen().availableGeometry()
+        self.resize(min(1200, scr.width() - 40), min(760, scr.height() - 60))
 
     # ---------- レイアウト ----------
     def _header(self):
         h = QHBoxLayout()
-        h.addWidget(GradientLabel("Synthroat", objectName="logo"))
+        logo = QLabel("SYNTHROAT")
+        f = QFont(logo.font())
+        f.setPointSizeF(19)
+        f.setWeight(QFont.Black)
+        f.setLetterSpacing(QFont.AbsoluteSpacing, 5)
+        logo.setFont(f)
+        logo.setStyleSheet("color:#e8e0cf; font-size:19pt; font-weight:900;")
+        h.addWidget(logo)
         h.addStretch(1)
-        self.pill = QLabel("オフ", objectName="pill")
-        h.addWidget(self.pill)
-        h.addSpacing(8)
-        gear = QPushButton("⚙ 音声の設定", objectName="ghost")
+        self.status = QLabel(objectName="status")
+        h.addWidget(self.status)
+        h.addSpacing(10)
+        gear = QPushButton("音声の設定")
         gear.setCursor(Qt.PointingHandCursor)
         gear.clicked.connect(lambda: self.dialog.exec())
         h.addWidget(gear)
         return h
 
-    def _power_card(self):
-        c = Card()
-        c.lay.addStretch(1)
-        self.power = PowerButton()
-        self.power.setToolTip("オン／オフ")
+    def _label(self, t):
+        return QLabel(t, objectName="fieldLabel")
+
+    def _col_power(self):
+        c = Panel("電源")
+        self.lcd = Lcd()
+        c.lay.addWidget(self.lcd)
+        self.power = PowerSwitch()
         self.power.toggled.connect(self._toggle)
-        c.lay.addWidget(self.power, 0, Qt.AlignHCenter)
-        self.note = GradientLabel("—", objectName="note")
-        self.note.setAlignment(Qt.AlignCenter)
-        c.lay.addWidget(self.note)
-        self.caption = QLabel("押すと開始", objectName="caption")
-        self.caption.setAlignment(Qt.AlignCenter)
-        c.lay.addWidget(self.caption)
+        c.lay.addWidget(self.power)
         self.warn = QLabel("", objectName="warn")
-        self.warn.setAlignment(Qt.AlignCenter)
         self.warn.setWordWrap(True)
         c.lay.addWidget(self.warn)
+        c.lay.addSpacing(6)
+        c.lay.addWidget(QLabel("音程の決め方", objectName="panelTitle"))
+        mode = Segmented(MODES, ["声に合わせる", "一定の高さ"])
+        self._bind("mode", mode, mode.changed)
+        c.lay.addWidget(mode)
+        row = QHBoxLayout()
+        self.key_cb, self.scale_cb = QComboBox(), QComboBox()
+        self.key_cb.addItems(NOTE_NAMES)
+        self.scale_cb.addItems(list(SCALES))
+        self._bind("key", self.key_cb, self.key_cb.currentTextChanged)
+        self._bind("scale", self.scale_cb, self.scale_cb.currentTextChanged)
+        for w, label, stretch in ((self.key_cb, "キー", 2), (self.scale_cb, "スケール", 5)):
+            box = QVBoxLayout()
+            box.setSpacing(4)
+            box.addWidget(self._label(label))
+            box.addWidget(w)
+            row.addLayout(box, stretch)
+        c.lay.addLayout(row)
+        self.fixed_cb = QComboBox()
+        for m in FIXED_NOTES:
+            self.fixed_cb.addItem(note_name(m), m)
+        self._bind("fixed_note", self.fixed_cb, self.fixed_cb.currentIndexChanged)
+        c.lay.addWidget(self._label("固定ピッチ（一定の高さのとき）"))
+        c.lay.addWidget(self.fixed_cb)
         c.lay.addStretch(1)
         return c
 
-    def _preset_card(self):
-        c = Card("声のタイプ")
+    def _col_voice(self):
+        c = Panel("声のタイプ")
         grid = QGridLayout()
         grid.setSpacing(8)
         self.preset_group = QButtonGroup(self)
@@ -230,105 +269,37 @@ class MainWindow(QMainWindow):
             self.preset_buttons.append(b)
             grid.addWidget(b, i // 3, i % 3)
         c.lay.addLayout(grid)
-        return c
-
-    def _main_card(self):
-        c = Card("調整")
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(28)
-        grid.setVerticalSpacing(14)
-        items = [
-            ("shift", LabeledSlider("音程", -24, 24, 1, "低く", "高く", shift_text)),
-            ("formant", LabeledSlider("声の太さ", 0.6, 1.6, 0.01, "太く", "細く")),
-            ("wet", LabeledSlider("シンセの強さ", 0, 1, 0.01, "地声", "シンセ", percent)),
-            ("volume", LabeledSlider("音量", 0, 2, 0.01, "小", "大", percent)),
-        ]
-        for i, (key, w) in enumerate(items):
-            self._bind(key, w, w.valueChanged)
-            grid.addWidget(w, i // 2, i % 2)
-        c.lay.addLayout(grid)
-        c.lay.addStretch(1)
-        return c
-
-    def _advanced_card(self):
-        c = Card()
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(28)
-        grid.setVerticalSpacing(8)
-
-        def label(t):
-            return QLabel(t, objectName="fieldLabel")
-
-        # 1列目：音程の決め方
-        col = QVBoxLayout()
-        col.setSpacing(6)
-        mode = Segmented(MODES, ["声に合わせる", "一定の高さ"])
-        self._bind("mode", mode, mode.changed)
-        col.addWidget(label("音程の決め方"))
-        col.addWidget(mode)
-        self.fixed_cb = QComboBox()
-        for m in FIXED_NOTES:
-            self.fixed_cb.addItem(note_name(m), m)
-        self._bind("fixed_note", self.fixed_cb, self.fixed_cb.currentIndexChanged)
-        col.addWidget(label("一定の高さのときの音"))
-        col.addWidget(self.fixed_cb)
-        row = QHBoxLayout()
-        self.key_cb, self.scale_cb = QComboBox(), QComboBox()
-        self.key_cb.addItems(NOTE_NAMES)
-        self.scale_cb.addItems(list(SCALES))
-        self._bind("key", self.key_cb, self.key_cb.currentTextChanged)
-        self._bind("scale", self.scale_cb, self.scale_cb.currentTextChanged)
-        kbox, sbox = QVBoxLayout(), QVBoxLayout()
-        kbox.addWidget(label("キー"))
-        kbox.addWidget(self.key_cb)
-        sbox.addWidget(label("スケール"))
-        sbox.addWidget(self.scale_cb)
-        row.addLayout(kbox, 2)
-        row.addLayout(sbox, 5)
-        col.addLayout(row)
-        col.addStretch(1)
-        grid.addLayout(col, 0, 0)
-
-        # 2列目：音色
-        col = QVBoxLayout()
-        col.setSpacing(6)
+        c.lay.addSpacing(6)
+        c.lay.addWidget(QLabel("音色", objectName="panelTitle"))
         wave = Segmented(WAVES)
         self._bind("wave", wave, wave.changed)
-        col.addWidget(label("波形"))
-        col.addWidget(wave)
+        c.lay.addWidget(wave)
         chord = QComboBox()
         chord.addItems(list(CHORDS))
         self._bind("chord", chord, chord.currentTextChanged)
-        col.addWidget(label("和音"))
-        col.addWidget(chord)
-        g = LabeledSlider("音程の切り替わり", 0, 1, 0.01, "すぐ", "ゆっくり")
-        self._bind("glide", g, g.valueChanged)
-        col.addSpacing(4)
-        col.addWidget(g)
-        col.addStretch(1)
-        grid.addLayout(col, 0, 1)
-
-        # 3列目：聞こえ方
-        col = QVBoxLayout()
-        col.setSpacing(10)
-        for key, w in (
-            ("noise", LabeledSlider("サ行・タ行の聞き取りやすさ", 0, 0.6, 0.01, "控えめ", "はっきり")),
-            ("lifter", LabeledSlider("元の声の残り具合", 15, 80, 1, "少ない", "多い")),
-            ("gate_db", LabeledSlider("周りの雑音カット", -80, -20, 1, "弱い", "強い")),
-        ):
-            self._bind(key, w, w.valueChanged)
-            col.addWidget(w)
-        col.addStretch(1)
-        grid.addLayout(col, 0, 2)
-        for i in range(3):
-            grid.setColumnStretch(i, 1)
-        c.lay.addLayout(grid)
+        c.lay.addWidget(self._label("和音"))
+        c.lay.addWidget(chord)
+        c.lay.addSpacing(4)
+        self._fader(c, "shift", "ピッチ移動", -24, 24, 1, semitones, "-24", "+24")
+        self._fader(c, "glide", "音程の切り替わり", 0, 1, 0.01, two, "すぐ", "ゆっくり")
+        c.lay.addStretch(1)
         return c
 
-    def _toggle_advanced(self, on):
-        self.adv_btn.setText("詳しい設定 ▴" if on else "詳しい設定 ▾")
-        self.adv.setVisible(on)
-        QTimer.singleShot(0, lambda: self.resize(self.width(), self.sizeHint().height() if on else 560))
+    def _col_tone(self):
+        c = Panel("音色の調整")
+        self._fader(c, "formant", "声の太さ", 0.6, 1.6, 0.01, two, "太く", "細く")
+        self._fader(c, "noise", "子音の明瞭さ", 0, 0.6, 0.01, two)
+        self._fader(c, "lifter", "包絡の解像度", 15, 80, 1, integer)
+        self._fader(c, "wet", "エフェクト量", 0, 1, 0.01, percent, "原音", "シンセ")
+        self._fader(c, "gate_db", "ノイズゲート", -80, -20, 1, decibel)
+        self._fader(c, "volume", "出力音量", 0, 3, 0.01, two)
+        c.lay.addStretch(1)
+        return c
+
+    def _fader(self, panel, key, title, lo, hi, step, fmt, left="", right=""):
+        w = FaderRow(title, lo, hi, step, DEFAULTS[key], fmt, left, right)
+        self._bind(key, w, w.valueChanged)
+        panel.lay.addWidget(w)
 
     def _bind(self, key, widget, signal):
         self.controls[key] = widget
@@ -394,11 +365,16 @@ class MainWindow(QMainWindow):
 
     def _update_status(self):
         if self.dialog.cable_index() is None:
-            self.warn.setText("VB-CABLE が見つかりません。\nインストール後に PC を再起動してください。")
+            self.warn.setText("VB-CABLE が見つかりません。インストール後に PC を再起動してください。")
         elif "CABLE Input" not in self.dialog.cb_out.currentText():
-            self.warn.setText("送信先が CABLE Input になっていません。\n右上の「音声の設定」で変更できます。")
+            self.warn.setText("送信先が CABLE Input になっていません。「音声の設定」で変更できます。")
         else:
             self.warn.setText("")
+        self._set_status_text(self.engine.running)
+
+    def _set_status_text(self, live):
+        led = T.LED_RED if live else "#4a1810"
+        self.status.setText(f'<span style="color:{led}">●</span> {"ON" if live else "OFF"}')
 
     # ---------- 開始/停止 ----------
     def _toggle(self, on):
@@ -421,8 +397,8 @@ class MainWindow(QMainWindow):
             self.engine.start(in_dev, out_dev, mon_dev, p)
         except Exception as e:
             QMessageBox.critical(self, "開始できませんでした",
-                                 f"{e}\n\n「音声の設定」で、マイク・送信先・自分の声を聞くの3つを、"
-                                 "名前の後ろが同じもの（例：すべて MME）にそろえると動くことが多いです。")
+                                 f"{e}\n\n「音声の設定」で、3つのデバイスを名前の後ろが同じもの"
+                                 "（例：すべて MME）にそろえると動くことが多いです。")
             self._force_off()
             return
         self._set_live(True)
@@ -432,26 +408,24 @@ class MainWindow(QMainWindow):
         self.power.blockSignals(True)
         self.power.setChecked(False)
         self.power.blockSignals(False)
-        self.power._animate(False)
+        self.power.update()
         self._set_live(False)
 
     def _set_live(self, live):
-        self.pill.setText("オン" if live else "オフ")
-        self.pill.setProperty("live", "true" if live else "false")
-        self.pill.style().unpolish(self.pill)
-        self.pill.style().polish(self.pill)
-        self.caption.setText("いまの音程" if live else "押すと開始")
+        self._set_status_text(live)
         if not live:
-            self.note.setText("—")
+            self.lcd.set_state("—", "", 0)
 
     def _tick(self):
         d = self.engine.dsp
         if d is None or not self.engine.running:
-            self.power.set_level(0)
             return
         db = 20 * np.log10(d.level_in + 1e-9)
-        self.power.set_level(np.clip((db + 55) / 40, 0, 1))
-        self.note.setText(d.carrier_note if d.gate_env > 0.3 else "—")
+        level = float(np.clip((db + 60) / 50, 0, 1))
+        voiced = d.gate_env > 0.3
+        note = d.carrier_note if voiced else "—"
+        sub = f"声 {d.detected_note if d.detected_note != '-' else '—'} → シンセ {note}"
+        self.lcd.set_state(note, sub, level)
 
     # ---------- 設定の保存 ----------
     def _load_settings(self):
@@ -465,8 +439,8 @@ class MainWindow(QMainWindow):
                 if k in self.controls:
                     self._set(k, v)
             d = self.dialog
-            for cb, key in ((d.cb_in, "in"), (d.cb_out, "out"), (d.cb_mon, "mon")):
-                if s.get(key):
+            for cb, key in ((d.cb_in, "in"), (d.cb_out, "out"), (d.cb_mon, "monitor_device")):
+                if s.get(key) and cb.findText(s[key]) >= 0:
                     cb.setCurrentText(s[key])
         except Exception:
             pass
@@ -476,7 +450,7 @@ class MainWindow(QMainWindow):
     def _save_settings(self):
         d = self.dialog
         data = dict(params=self._params(), **{"in": d.cb_in.currentText(), "out": d.cb_out.currentText(),
-                                              "mon": d.cb_mon.currentText()})
+                                              "monitor_device": d.cb_mon.currentText()})
         try:
             with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
