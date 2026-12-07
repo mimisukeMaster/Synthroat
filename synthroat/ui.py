@@ -1,4 +1,4 @@
-"""メインウィンドウと音声の設定ダイアログ。"""
+"""メインウィンドウと接続設定ダイアログ。"""
 import json
 import os
 
@@ -51,7 +51,7 @@ class DeviceDialog(QDialog):
 
     def __init__(self, parent, monitor_row):
         super().__init__(parent)
-        self.setWindowTitle("音声の設定")
+        self.setWindowTitle("接続設定")
         self.setStyleSheet(T.QSS)
         self.setMinimumWidth(480)
         lay = QVBoxLayout(self)
@@ -208,7 +208,7 @@ class MainWindow(QMainWindow):
         self.status = QLabel(objectName="status")
         h.addWidget(self.status)
         h.addSpacing(10)
-        gear = QPushButton("音声の設定")
+        gear = QPushButton("接続設定")
         gear.setCursor(Qt.PointingHandCursor)
         gear.clicked.connect(lambda: self.dialog.exec())
         h.addWidget(gear)
@@ -367,7 +367,7 @@ class MainWindow(QMainWindow):
         if self.dialog.cable_index() is None:
             self.warn.setText("VB-CABLE が見つかりません。インストール後に PC を再起動してください。")
         elif "CABLE Input" not in self.dialog.cb_out.currentText():
-            self.warn.setText("送信先が CABLE Input になっていません。「音声の設定」で変更できます。")
+            self.warn.setText("送信先が CABLE Input になっていません。「接続設定」で変更できます。")
         else:
             self.warn.setText("")
         self._set_status_text(self.engine.running)
@@ -388,7 +388,7 @@ class MainWindow(QMainWindow):
         d = self.dialog
         in_dev, out_dev, mon_dev = d.cb_in.currentData(), d.cb_out.currentData(), d.cb_mon.currentData()
         if in_dev is None or out_dev is None:
-            QMessageBox.warning(self, "Synthroat", "マイクと送信先を「音声の設定」で選んでください。")
+            QMessageBox.warning(self, "Synthroat", "マイクと送信先を「接続設定」で選んでください。")
             self._force_off()
             return
         p = self._params()
@@ -397,7 +397,7 @@ class MainWindow(QMainWindow):
             self.engine.start(in_dev, out_dev, mon_dev, p)
         except Exception as e:
             QMessageBox.critical(self, "開始できませんでした",
-                                 f"{e}\n\n「音声の設定」で、3つのデバイスを名前の後ろが同じもの"
+                                 f"{e}\n\n「接続設定」で、3つのデバイスを名前の後ろが同じもの"
                                  "（例：すべて MME）にそろえると動くことが多いです。")
             self._force_off()
             return
