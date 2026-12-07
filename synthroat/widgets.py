@@ -101,14 +101,14 @@ class PowerSwitch(QAbstractButton):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         on = self.isChecked()
         if on:
             bg = QColor(T.TEAL).lighter(108) if self.underMouse() else QColor(T.TEAL)
             p.setPen(Qt.NoPen)
         else:
-            bg = QColor("#46403b" if self.underMouse() else T.PANEL_BORDER)
-            p.setPen(Qt.NoPen)
+            bg = QColor("#38332f" if self.underMouse() else "#2f2b28")
+            p.setPen(QPen(QColor("#6a625b" if self.underMouse() else T.BTN_BORDER), 1))
         if self.isDown():
             bg = bg.darker(115)
         p.setBrush(bg)
