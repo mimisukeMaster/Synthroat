@@ -289,7 +289,7 @@ class MainWindow(QMainWindow):
         c = Panel("音色の調整")
         self._fader(c, "formant", "声の太さ", 0.6, 1.6, 0.01, two, "太く", "細く")
         self._fader(c, "noise", "子音の明瞭さ", 0, 0.6, 0.01, two)
-        self._fader(c, "lifter", "包絡の解像度", 15, 80, 1, integer)
+        self._fader(c, "lifter", "元の声の残り具合", 15, 80, 1, integer, "少ない", "多い")
         self._fader(c, "wet", "エフェクト量", 0, 1, 0.01, percent, "原音", "シンセ")
         self._fader(c, "gate_db", "ノイズゲート", -80, -20, 1, decibel)
         self._fader(c, "volume", "出力音量", 0, 3, 0.01, two)
