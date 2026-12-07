@@ -47,30 +47,30 @@ QSS = f"""
 QDialog {{ background: {BODY}; }}
 QToolTip {{ background: {PANEL}; color: {TEXT}; border: 1px solid {BTN_BORDER}; padding: 5px; }}
 
-#panel {{ background: {PANEL}; border: 2px solid {PANEL_BORDER}; border-radius: 16px; }}
+#panel {{ background: {PANEL}; border: none; border-radius: 16px; }}
 #panelTitle {{ color: {TEXT}; font-size: 9.5pt; font-weight: 800; }}
 #fieldLabel {{ color: {MUTED}; font-size: 8.5pt; }}
 #help {{ color: {MUTED}; font-size: 8.5pt; }}
 #status {{ color: {TEAL}; font-weight: 800; }}
 #warn {{ color: {CORAL}; font-size: 9pt; }}
 
-QPushButton {{ background: {PANEL}; border: 2px solid {BTN_BORDER}; border-radius: 12px;
+QPushButton {{ background: {PANEL_BORDER}; border: none; border-radius: 12px;
                color: {TEXT}; font-weight: 800; padding: 8px 12px; }}
-QPushButton:hover {{ border-color: #6a625b; }}
+QPushButton:hover {{ background: #46403b; }}
 QPushButton:pressed {{ background: #24211f; }}
-QPushButton:checked {{ background: {TEAL}; border-color: {TEAL}; color: {INK}; }}
+QPushButton:checked {{ background: {TEAL}; color: {INK}; }}
 QPushButton:focus {{ outline: none; }}
 #preset {{ min-height: 30px; }}
-#accent {{ background: {CORAL}; border-color: {CORAL}; color: {INK}; }}
+#accent {{ background: {CORAL}; color: {INK}; }}
 #accent:hover {{ background: #f48d75; }}
 
-QComboBox {{ background: {BODY}; border: 2px solid {BTN_BORDER}; border-radius: 10px;
+QComboBox {{ background: {BODY}; border: none; border-radius: 10px;
              padding: 6px 28px 6px 10px; color: {TEXT}; font-weight: 800; min-height: 18px; }}
-QComboBox:hover {{ border-color: #6a625b; }}
-QComboBox:disabled {{ color: {FAINT}; border-color: {PANEL_BORDER}; }}
+QComboBox:hover {{ background: #171513; }}
+QComboBox:disabled {{ color: {FAINT}; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox::down-arrow {{ image: url({ASSETS}/chevron.svg); width: 12px; height: 12px; }}
-QComboBox QAbstractItemView {{ background: {BODY}; border: 2px solid {BTN_BORDER}; color: {TEXT};
+QComboBox QAbstractItemView {{ background: {BODY}; border: none; color: {TEXT};
     selection-background-color: {TEAL}; selection-color: {INK}; outline: 0; }}
 #deviceCombo {{ font-weight: 400; }}
 """

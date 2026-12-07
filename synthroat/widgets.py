@@ -107,8 +107,8 @@ class PowerSwitch(QAbstractButton):
             bg = QColor(T.TEAL).lighter(108) if self.underMouse() else QColor(T.TEAL)
             p.setPen(Qt.NoPen)
         else:
-            bg = QColor(T.PANEL)
-            p.setPen(QPen(QColor("#6a625b" if self.underMouse() else T.BTN_BORDER), 2))
+            bg = QColor("#46403b" if self.underMouse() else T.PANEL_BORDER)
+            p.setPen(Qt.NoPen)
         if self.isDown():
             bg = bg.darker(115)
         p.setBrush(bg)
