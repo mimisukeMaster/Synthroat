@@ -12,7 +12,7 @@ from . import theme as T
 from .dsp import MODES, WAVES, SCALES, CHORDS, NOTE_NAMES, note_name
 from .engine import Engine, list_devices, default_input, default_output
 from .presets import DEFAULTS, PRESETS
-from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented
+from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented, title_label
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
@@ -170,7 +170,7 @@ class MainWindow(QMainWindow):
         root = WoodBody()
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
-        side = WoodBody.SIDE + 26
+        side = 26
         outer.setContentsMargins(side, 20, side, 22)
         outer.setSpacing(16)
         outer.addLayout(self._header())
@@ -200,15 +200,14 @@ class MainWindow(QMainWindow):
         f = QFont(logo.font())
         f.setPointSizeF(19)
         f.setWeight(QFont.Black)
-        f.setLetterSpacing(QFont.AbsoluteSpacing, 5)
         logo.setFont(f)
-        logo.setStyleSheet("color:#e8e0cf; font-size:19pt; font-weight:900;")
+        logo.setStyleSheet(f"color:{T.CORAL}; font-size:22pt; font-weight:900;")
         h.addWidget(logo)
         h.addStretch(1)
         self.status = QLabel(objectName="status")
         h.addWidget(self.status)
         h.addSpacing(10)
-        gear = QPushButton("接続設定")
+        gear = QPushButton("接続設定", objectName="accent")
         gear.setCursor(Qt.PointingHandCursor)
         gear.clicked.connect(lambda: self.dialog.exec())
         h.addWidget(gear)
@@ -228,7 +227,7 @@ class MainWindow(QMainWindow):
         self.warn.setWordWrap(True)
         c.lay.addWidget(self.warn)
         c.lay.addSpacing(6)
-        c.lay.addWidget(QLabel("音程の決め方", objectName="panelTitle"))
+        c.lay.addWidget(title_label("音程の決め方"))
         mode = Segmented(MODES, ["声に合わせる", "一定の高さ"])
         self._bind("mode", mode, mode.changed)
         c.lay.addWidget(mode)
@@ -270,7 +269,7 @@ class MainWindow(QMainWindow):
             grid.addWidget(b, i // 3, i % 3)
         c.lay.addLayout(grid)
         c.lay.addSpacing(6)
-        c.lay.addWidget(QLabel("音色", objectName="panelTitle"))
+        c.lay.addWidget(title_label("音色"))
         wave = Segmented(WAVES)
         self._bind("wave", wave, wave.changed)
         c.lay.addWidget(wave)
@@ -373,8 +372,8 @@ class MainWindow(QMainWindow):
         self._set_status_text(self.engine.running)
 
     def _set_status_text(self, live):
-        led = T.LED_RED if live else "#4a1810"
-        self.status.setText(f'<span style="color:{led}">●</span> {"ON" if live else "OFF"}')
+        led = T.TEAL if live else T.MUTED
+        self.status.setText(f'<span style="color:{led}">●</span> <span style="color:{led}">{"ON" if live else "OFF"}</span>')
 
     # ---------- 開始/停止 ----------
     def _toggle(self, on):

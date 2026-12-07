@@ -9,31 +9,18 @@ from . import theme as T
 
 
 class WoodBody(QWidget):
-    """黒い筐体の左右に木目のサイドパネルを描く土台。"""
+    """筐体の土台（単色）。"""
 
-    SIDE = 22
+    SIDE = 0
 
     def paintEvent(self, e):
         p = QPainter(self)
-        w, h, s = self.width(), self.height(), self.SIDE
         p.fillRect(self.rect(), QColor(T.BODY))
-        for x0, flip in ((0, False), (w - s, True)):
-            g = QLinearGradient(x0, 0, x0 + s, 0)
-            a, b, c = (QColor(x) for x in T.WOOD)
-            stops = (a, b, c) if not flip else (c, b, a)
-            g.setColorAt(0, stops[0])
-            g.setColorAt(0.6, stops[1])
-            g.setColorAt(1, stops[2])
-            p.fillRect(QRectF(x0, 0, s, h), g)
-            # 木目
-            rng = np.random.default_rng(7 if flip else 3)
-            for i in range(9):
-                xx = x0 + 2 + i * (s - 4) / 9 + rng.uniform(-1, 1)
-                p.setPen(QPen(QColor(30, 18, 8, int(rng.uniform(40, 90))), 1))
-                p.drawLine(QPointF(xx, 0), QPointF(xx + rng.uniform(-2, 2), h))
-            p.setPen(QPen(QColor(0, 0, 0, 160), 1))
-            edge = x0 + s if not flip else x0
-            p.drawLine(QPointF(edge, 0), QPointF(edge, h))
+
+
+def title_label(text):
+    """コーラルの四角を頭に付けた見出し。"""
+    return QLabel(f'<span style="color:{T.CORAL}">■</span>&nbsp;&nbsp;{text}', objectName="panelTitle")
 
 
 class Panel(QFrame):
@@ -46,7 +33,7 @@ class Panel(QFrame):
         self.lay.setContentsMargins(20, 16, 20, 18)
         self.lay.setSpacing(10)
         if title:
-            self.lay.addWidget(QLabel(title, objectName="panelTitle"))
+            self.lay.addWidget(title_label(title))
 
 
 class Lcd(QWidget):
@@ -67,41 +54,38 @@ class Lcd(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(QColor(T.PANEL_BORDER), 1))
-        p.setBrush(QColor("#0a0806"))
-        p.drawRect(r)
-        inner = QRadialGradient(r.center(), r.width() * 0.7)
-        inner.setColorAt(0, QColor(40, 28, 8, 60))
-        inner.setColorAt(1, QColor(0, 0, 0, 0))
-        p.fillRect(r, inner)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T.CORAL))
+        p.drawRoundedRect(r, 12, 12)
+        ink = QColor(T.INK)
+        dim = QColor("#3a2018")
         x = 16
         small = QFont(self.font())
         small.setPointSizeF(8.5)
+        small.setBold(True)
         p.setFont(small)
-        p.setPen(QColor(T.AMBER_DIM))
-        p.drawText(QPointF(x, 24), "いまの音程")
-        big = T.mono_font(42)
+        p.setPen(dim)
+        p.drawText(QPointF(x, 26), "いまの音程")
+        big = QFont(self.font())
+        big.setPointSizeF(40)
+        big.setWeight(QFont.Black)
         p.setFont(big)
         fm = QFontMetrics(big)
-        y = 24 + fm.ascent() + 2
-        amber = QColor(T.AMBER)
-        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (0, 0)):  # にじみ
-            c = QColor(amber)
-            c.setAlpha(255 if (dx, dy) == (0, 0) else 45)
-            p.setPen(c)
-            p.drawText(QPointF(x + dx, y + dy), self.note)
+        y = 26 + fm.ascent() - 4
+        p.setPen(ink)
+        p.drawText(QPointF(x - 2, y), self.note)
         p.setFont(small)
-        p.setPen(QColor(T.AMBER_DIM))
-        p.drawText(QPointF(x, y + 22), self.sub)
-        # レベルメーター（区切り付き）
+        p.setPen(dim)
+        p.drawText(QPointF(x, y + 20), self.sub)
         my = self.height() - 22
-        n = 32
-        cw = (self.width() - 2 * x) / n
-        lit = int(round(self.level * n))
-        for i in range(n):
-            c = QColor(T.AMBER) if i < lit else QColor("#2a2010")
-            p.fillRect(QRectF(x + i * cw, my, cw - 2, 7), c)
+        track = QRectF(x, my, self.width() - 2 * x, 6)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(32, 29, 27, 60))
+        p.drawRoundedRect(track, 3, 3)
+        if self.level > 0.01:
+            p.setBrush(ink)
+            p.drawRoundedRect(QRectF(track.x(), track.y(), track.width() * self.level, 6), 3, 3)
 
 
 class PowerSwitch(QAbstractButton):
@@ -117,39 +101,33 @@ class PowerSwitch(QAbstractButton):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -2.5)
-        down = self.isDown()
-        g = QLinearGradient(r.topLeft(), r.bottomLeft())
-        top, bot = ("#2a2622", "#221f1b") if down else (("#48423b", "#322d28") if self.underMouse() else ("#3b3631", "#2a2622"))
-        g.setColorAt(0, QColor(top))
-        g.setColorAt(1, QColor(bot))
-        if not down:
-            p.fillRect(r.translated(0, 2), QColor("#000"))
-        p.setPen(QPen(QColor("#0e0c0a"), 1))
-        p.setBrush(g)
-        p.drawRect(r.translated(0, 1 if down else 0))
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         on = self.isChecked()
+        if on:
+            bg = QColor(T.TEAL).lighter(108) if self.underMouse() else QColor(T.TEAL)
+            p.setPen(Qt.NoPen)
+        else:
+            bg = QColor(T.PANEL)
+            p.setPen(QPen(QColor("#6a625b" if self.underMouse() else T.BTN_BORDER), 2))
+        if self.isDown():
+            bg = bg.darker(115)
+        p.setBrush(bg)
+        p.drawRoundedRect(r, 14, 14)
         f = QFont(self.font())
         f.setPointSizeF(11)
-        f.setBold(True)
+        f.setWeight(QFont.Black)
         p.setFont(f)
         text = "ON / OFF"
-        tw = QFontMetrics(f).horizontalAdvance(text)
+        fm = QFontMetrics(f)
+        tw = fm.horizontalAdvance(text)
         cx = r.center().x() - (tw + 22) / 2
-        cy = r.center().y() + (1 if down else 0)
-        led = QColor(T.LED_RED) if on else QColor("#4a1810")
-        if on:
-            glow = QRadialGradient(QPointF(cx + 6, cy), 14)
-            glow.setColorAt(0, QColor(255, 59, 31, 150))
-            glow.setColorAt(1, QColor(255, 59, 31, 0))
-            p.setPen(Qt.NoPen)
-            p.setBrush(glow)
-            p.drawEllipse(QPointF(cx + 6, cy), 14, 14)
+        cy = r.center().y()
+        fg = QColor(T.INK) if on else QColor(T.TEXT)
         p.setPen(Qt.NoPen)
-        p.setBrush(led)
-        p.drawEllipse(QPointF(cx + 6, cy), 6, 6)
-        p.setPen(QColor(T.AMBER) if on else QColor(T.TEXT))
-        p.drawText(QPointF(cx + 22, cy + QFontMetrics(f).ascent() / 2 - 2), text)
+        p.setBrush(fg if on else QColor(T.MUTED))
+        p.drawEllipse(QPointF(cx + 5, cy), 5, 5)
+        p.setPen(fg)
+        p.drawText(QPointF(cx + 22, cy + fm.ascent() / 2 - 2), text)
 
 
 class Fader(QWidget):
@@ -217,33 +195,25 @@ class Fader(QWidget):
         x = a + (b - a) * self._frac()
         # 目盛り
         p.setPen(QPen(QColor(T.FAINT), 1))
-        for i in range(11):
-            tx = a + (b - a) * i / 10
-            p.drawLine(QPointF(tx, 1), QPointF(tx, 6 if i % 5 else 8))
-        # 溝
-        groove = QRectF(a, 14, b - a, 4)
-        p.fillRect(groove, QColor("#000"))
-        fill = QRectF(a, 14, x - a, 4)
-        p.fillRect(fill, QColor(T.AMBER))
-        glow = QColor(T.AMBER)
-        glow.setAlpha(50)
-        p.fillRect(fill.adjusted(0, -2, 0, 2), glow)
-        # つまみ（銀色のフェーダーキャップ）
-        cap = QRectF(x - 6, 5, 12, 22)
-        p.fillRect(cap.translated(0, 2), QColor(0, 0, 0, 160))
-        g = QLinearGradient(cap.topLeft(), cap.topRight())
-        g.setColorAt(0, QColor("#8f8f8f"))
-        g.setColorAt(0.5, QColor("#ececec"))
-        g.setColorAt(1, QColor("#8f8f8f"))
-        p.setPen(QPen(QColor("#222"), 1))
-        p.setBrush(g)
-        p.drawRect(cap)
-        p.setPen(QPen(QColor("#333"), 1.5))
-        p.drawLine(QPointF(cap.left() + 2, cap.center().y()), QPointF(cap.right() - 2, cap.center().y()))
+        for k in range(11):
+            tx = a + (b - a) * k / 10
+            p.drawLine(QPointF(tx, 1), QPointF(tx, 6))
+        # 溝と塗り
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(T.TRACK))
+        p.drawRoundedRect(QRectF(a, 13, b - a, 6), 3, 3)
+        if x - a > 1:
+            p.setBrush(QColor(T.CORAL))
+            p.drawRoundedRect(QRectF(a, 13, x - a, 6), 3, 3)
+        # つまみ（縦長の丸いキャップ）
+        cap = QRectF(x - 8, 4, 16, 24)
+        p.setPen(QPen(QColor(T.INK), 3))
+        p.setBrush(QColor(T.TEXT))
+        p.drawRoundedRect(cap, 8, 8)
         if self.hasFocus():
-            p.setPen(QPen(QColor(T.AMBER), 1))
+            p.setPen(QPen(QColor(T.TEAL), 2))
             p.setBrush(Qt.NoBrush)
-            p.drawRect(cap.adjusted(-2, -2, 2, 2))
+            p.drawRoundedRect(cap.adjusted(-3, -3, 3, 3), 10, 10)
 
 
 class FaderRow(QWidget):
@@ -259,9 +229,10 @@ class FaderRow(QWidget):
         lay.setSpacing(3)
         top = QHBoxLayout()
         name = QLabel(title)
+        name.setStyleSheet("font-weight:800;")
         self.val = QLabel()
         self.val.setFont(T.mono_font(10))
-        self.val.setStyleSheet(f"color:{T.AMBER};")
+        self.val.setStyleSheet(f"color:{T.TEXT};")
         top.addWidget(name)
         top.addStretch(1)
         top.addWidget(self.val)
