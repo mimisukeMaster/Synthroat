@@ -39,6 +39,7 @@ Synthroatは、マイクで拾った声をリアルタイムでシンセサイ�
 ![Qt](https://img.shields.io/badge/PySide6_(Qt)-41CD52?logo=qt&logoColor=white)
 ![NumPy](https://img.shields.io/badge/NumPy-013243?logo=numpy&logoColor=white)
 ![PortAudio](https://img.shields.io/badge/sounddevice_(PortAudio)-555555)
+![uv](https://img.shields.io/badge/uv-DE5FE9?logo=uv&logoColor=white)
 ![VB-CABLE](https://img.shields.io/badge/VB--CABLE-2B2B2B)
 
 ## Getting Started
@@ -47,7 +48,7 @@ Windowsでのセットアップ手順です。
 
 ### Requirements
 - Windows 10 / 11
-- Python (3.10+)
+- Python (3.10+、セットアップの足がかりとしてのみ使用)
 - [VB-CABLE Virtual Audio Device](https://vb-audio.com/Cable/)（無料）
 
 ### 1. Clone the repository
@@ -62,14 +63,25 @@ cd Synthroat
 
 ### 3. Setup
 
-`setup.bat`をダブルクリックすると、リポジトリ直下に仮想環境`.venv`を作成し、その中に依存関係をインストールします。
+`setup.bat`をダブルクリックします。PCに入っているPython（python.org版・Anaconda版のどちらでも可）を足がかりに[uv](https://github.com/astral-sh/uv)を用意し、スタンドアロンのPython 3.12と依存関係をすべてリポジトリ内にインストールします。
+
+```
+Synthroat
+├─ .tools      uv 本体
+├─ .python     スタンドアロンの Python 3.12
+└─ .venv       アプリ用の仮想環境
+```
+
+PC本体のPython環境には何も追加されません。Anacondaに同梱されているPythonは古いMSVCランタイムを読み込むため、新しいPySide6が起動できないことがあります。そのため、アプリ用の環境には専用のPythonを使います。
 
 手動で行う場合は以下の通りです。
 
 ```cmd
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+python -m venv .tools
+.tools\Scripts\pip install uv
+set UV_PYTHON_INSTALL_DIR=%CD%\.python
+.tools\Scripts\uv venv .venv --python 3.12 --python-preference only-managed
+.tools\Scripts\uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ```
 
 ### 4. Run
