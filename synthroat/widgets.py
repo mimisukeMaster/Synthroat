@@ -96,7 +96,7 @@ class PowerSwitch(QAbstractButton):
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setMinimumHeight(60)
-        self.setToolTip("クリックでオン／オフ")
+        self.setToolTip("クリックで開始／停止")
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -117,17 +117,26 @@ class PowerSwitch(QAbstractButton):
         f.setPointSizeF(11)
         f.setWeight(QFont.Black)
         p.setFont(f)
-        text = "ON / OFF"
+        text = "ON AIR" if on else "OFF"
         fm = QFontMetrics(f)
         tw = fm.horizontalAdvance(text)
-        cx = r.center().x() - (tw + 22) / 2
+        cx = r.center().x() - (tw + 26) / 2
         cy = r.center().y()
         fg = QColor(T.INK) if on else QColor(T.TEXT)
-        p.setPen(Qt.NoPen)
-        p.setBrush(fg if on else QColor(T.MUTED))
-        p.drawEllipse(QPointF(cx + 5, cy), 5, 5)
+        lamp = QPointF(cx + 7, cy)
+        if on:  # 赤く点灯するランプ
+            p.setPen(QPen(QColor(T.INK), 2))
+            p.setBrush(QColor("#ff3b30"))
+            p.drawEllipse(lamp, 7, 7)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(255, 255, 255, 170))
+            p.drawEllipse(lamp + QPointF(-2, -2), 2, 2)
+        else:  # 消灯
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#4a2a26"))
+            p.drawEllipse(lamp, 6, 6)
         p.setPen(fg)
-        p.drawText(QPointF(cx + 22, cy + fm.ascent() / 2 - 2), text)
+        p.drawText(QPointF(cx + 26, cy + fm.ascent() / 2 - 2), text)
 
 
 class Fader(QWidget):

@@ -224,9 +224,6 @@ class MainWindow(QMainWindow):
         logo.setStyleSheet(f"color:{T.CORAL}; font-size:22pt; font-weight:900;")
         h.addWidget(logo)
         h.addStretch(1)
-        self.status = QLabel(objectName="status")
-        h.addWidget(self.status)
-        h.addSpacing(10)
         gear = QPushButton("接続設定", objectName="accent")
         gear.setCursor(Qt.PointingHandCursor)
         gear.clicked.connect(lambda: self.dialog.exec())
@@ -290,7 +287,7 @@ class MainWindow(QMainWindow):
         c.lay.addLayout(grid)
         c.lay.addSpacing(6)
         c.lay.addWidget(title_label("音色"))
-        wave = Segmented(WAVES)
+        wave = Segmented(WAVES, ["ノコギリ波", "矩形波", "厚いノコギリ波"])
         self._bind("wave", wave, wave.changed)
         c.lay.addWidget(wave)
         chord = QComboBox()
@@ -310,7 +307,7 @@ class MainWindow(QMainWindow):
         self._fader(c, "noise", "子音の明瞭さ", 0, 0.6, 0.01, two)
         self._fader(c, "lifter", "元の声の残り具合", 15, 80, 1, integer, "少ない", "多い")
         self._fader(c, "wet", "エフェクト量", 0, 1, 0.01, percent, "原音", "シンセ")
-        self._fader(c, "gate_db", "ノイズゲート", -80, -20, 1, decibel)
+        self._fader(c, "gate_db", "雑音カット", -80, -20, 1, decibel)
         self._fader(c, "volume", "出力音量", 0, 3, 0.01, two)
         c.lay.addStretch(1)
         return c
@@ -389,11 +386,6 @@ class MainWindow(QMainWindow):
             self.warn.setText("送信先が CABLE Input になっていません。「接続設定」で変更できます。")
         else:
             self.warn.setText("")
-        self._set_status_text(self.engine.running)
-
-    def _set_status_text(self, live):
-        led = T.TEAL if live else T.MUTED
-        self.status.setText(f'<span style="color:{led}">●</span> <span style="color:{led}">{"ON" if live else "OFF"}</span>')
 
     # ---------- 開始/停止 ----------
     def _toggle(self, on):
@@ -431,7 +423,6 @@ class MainWindow(QMainWindow):
         self._set_live(False)
 
     def _set_live(self, live):
-        self._set_status_text(live)
         if not live:
             self.lcd.set_state("—", "", 0)
 
