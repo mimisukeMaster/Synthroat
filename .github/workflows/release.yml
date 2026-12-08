@@ -1,8 +1,8 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           $v = python -c "import synthroat; print(synthroat.__version__)"
-          if ($env:GITHUB_REF_TYPE -eq "tag" -and "v$v" -ne $env:GITHUB_REF_NAME) {
+          if ($env:GITHUB_EVENT_NAME -eq "release" -and "v$v" -ne $env:GITHUB_REF_NAME) {
             throw "Tag $env:GITHUB_REF_NAME does not match synthroat.__version__ ($v)"
           }
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -67,7 +67,7 @@ jobs:
             Synthroat-*-windows-portable.zip
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           name: Synthroat ${{ env.VERSION }}

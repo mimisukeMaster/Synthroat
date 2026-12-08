@@ -143,12 +143,9 @@ scripts\run-dev.bat
 
 ### Release
 
-`synthroat/__init__.py`の`__version__`を更新してコミットし、同じ番号のタグをpushすると、GitHub Actionsが`Synthroat.exe`とインストーラーをビルドしてReleasesに公開します。
-
-```cmd
-git tag v1.0.0
-git push origin v1.0.0
-```
+1. `synthroat/__init__.py`の`__version__`を更新してコミットします。
+2. GitHubの「Releases」→「Draft a new release」で、同じ番号のタグ（例：`v1.0.0`）を作ってリリースを公開します。
+3. GitHub Actionsが`Synthroat.exe`とインストーラーをビルドし、そのリリースに添付します（数分かかります）。
 
 ## Roadmap
 
