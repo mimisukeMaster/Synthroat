@@ -93,7 +93,7 @@ class DeviceDialog(QDialog):
 
         field("マイク", self.cb_in)
         field("送信先", self.cb_out,
-              "通常は「CABLE Input」を選びます。Discord 側の入力デバイスは「CABLE Output」にしてください。")
+              "通常は「CABLE Input」を選びます。声を受け取るアプリ（通話・配信ソフトなど）では、入力デバイスを「CABLE Output」にしてください。")
         field("自分の声を聞く", self.cb_mon,
               "ノートPCのマイクとスピーカーの組み合わせだと音がループします。その場合はヘッドホンを選ぶか「聞かない」にしてください。")
         lay.addWidget(monitor_row)
@@ -271,7 +271,7 @@ class MainWindow(QMainWindow):
         return c
 
     def _col_voice(self):
-        c = Panel("声のタイプ")
+        c = Panel("プリセット")
         grid = QGridLayout()
         grid.setSpacing(8)
         self.preset_group = QButtonGroup(self)

@@ -117,7 +117,7 @@ class PowerSwitch(QAbstractButton):
         f.setPointSizeF(11)
         f.setWeight(QFont.Black)
         p.setFont(f)
-        text = "ON AIR" if on else "OFF"
+        text = "ON / OFF"
         fm = QFontMetrics(f)
         tw = fm.horizontalAdvance(text)
         cx = r.center().x() - (tw + 26) / 2
