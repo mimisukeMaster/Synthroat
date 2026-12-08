@@ -200,6 +200,8 @@ class Fader(QWidget):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(0.3)
         a, b = self._track()
         x = a + (b - a) * self._frac()
         # 目盛り

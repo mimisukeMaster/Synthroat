@@ -6,12 +6,14 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QFont
 from PySide6.QtWidgets import (QMainWindow, QHBoxLayout, QVBoxLayout, QGridLayout, QLabel, QComboBox,
-                               QPushButton, QButtonGroup, QMessageBox, QSizePolicy, QDialog)
+                               QPushButton, QButtonGroup, QMessageBox, QSizePolicy, QDialog, QScrollArea,
+                               QWidget, QMenu, QInputDialog, QFrame)
 
 from . import theme as T
-from .dsp import MODES, WAVES, SCALES, CHORDS, NOTE_NAMES, note_name
+from .dsp import MODES, WAVES, SCALES, CHORDS, NOTE_NAMES, note_name, normalize_mode
 from .engine import Engine, list_devices, default_input, default_output
-from .presets import DEFAULTS, PRESETS
+from .presets import (DEFAULTS, PRESETS, PRESET_KEYS, BUILTIN_NAMES, user_presets_path,
+                      load_user_presets, save_user_presets)
 from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented, title_label
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +38,7 @@ def _settings_path():
 
 
 SETTINGS_PATH = _settings_path()
+PRESETS_PATH = user_presets_path(os.path.dirname(SETTINGS_PATH))
 NONE_LABEL = "聞かない"
 FIXED_NOTES = list(range(36, 85))  # C2〜C6
 
@@ -196,9 +199,9 @@ class MainWindow(QMainWindow):
         outer.addLayout(self._header())
         cols = QHBoxLayout()
         cols.setSpacing(16)
-        cols.addWidget(self._col_power(), 10)
-        cols.addWidget(self._col_voice(), 12)
-        cols.addWidget(self._col_tone(), 12)
+        cols.addWidget(self._col_power(), 9)
+        cols.addWidget(self._col_voice(), 13)
+        cols.addWidget(self._col_tone(), 11)
         outer.addLayout(cols, 1)
 
         self.monitor_row = FaderRow("聞く音量", 0, 1.5, 0.01, DEFAULTS["monitor"], two, "小", "大")
@@ -244,8 +247,9 @@ class MainWindow(QMainWindow):
         self.warn.setWordWrap(True)
         c.lay.addWidget(self.warn)
         c.lay.addSpacing(6)
-        c.lay.addWidget(title_label("音程の決め方"))
-        mode = Segmented(MODES, ["声に合わせる", "一定の高さ"])
+        c.lay.addWidget(title_label("方式"))
+        mode = Segmented(MODES)
+        mode.setToolTip("ソース：声そのものを加工／シンセ：声の音程に合わせてシンセが鳴る／一定：決まった音程でシンセが鳴る")
         self._bind("mode", mode, mode.changed)
         c.lay.addWidget(mode)
         row = QHBoxLayout()
@@ -265,32 +269,31 @@ class MainWindow(QMainWindow):
         for m in FIXED_NOTES:
             self.fixed_cb.addItem(note_name(m), m)
         self._bind("fixed_note", self.fixed_cb, self.fixed_cb.currentIndexChanged)
-        c.lay.addWidget(self._label("固定ピッチ（一定の高さのとき）"))
+        c.lay.addWidget(self._label("固定ピッチ（一定のとき）"))
         c.lay.addWidget(self.fixed_cb)
         c.lay.addStretch(1)
         return c
 
     def _col_voice(self):
         c = Panel("プリセット")
-        grid = QGridLayout()
-        grid.setSpacing(8)
         self.preset_group = QButtonGroup(self)
+        self.preset_group.setExclusive(True)
         self.preset_buttons = []
-        for i, (name, params) in enumerate(PRESETS):
-            b = QPushButton(name, objectName="preset")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, p=params: self._apply_preset(p))
-            self.preset_group.addButton(b)
-            self.preset_buttons.append(b)
-            grid.addWidget(b, i // 3, i % 3)
-        c.lay.addLayout(grid)
+        self.user_presets = load_user_presets(PRESETS_PATH)
+        self.preset_area = QScrollArea()
+        self.preset_area.setObjectName("presetArea")
+        self.preset_area.setWidgetResizable(True)
+        self.preset_area.setFrameShape(QFrame.NoFrame)
+        self.preset_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.preset_area.setFixedHeight(4 * 42 + 3 * 8 + 2)
+        c.lay.addWidget(self.preset_area)
+        self._rebuild_presets()
         c.lay.addSpacing(6)
         c.lay.addWidget(title_label("音色"))
-        wave = Segmented(WAVES, ["ノコギリ波", "矩形波", "厚いノコギリ波"])
+        self.wave_seg = wave = Segmented(WAVES, ["ノコギリ波", "矩形波", "厚いノコギリ波"])
         self._bind("wave", wave, wave.changed)
         c.lay.addWidget(wave)
-        chord = QComboBox()
+        self.chord_cb = chord = QComboBox()
         chord.addItems(list(CHORDS))
         self._bind("chord", chord, chord.currentTextChanged)
         c.lay.addWidget(self._label("和音"))
@@ -308,6 +311,7 @@ class MainWindow(QMainWindow):
         self._fader(c, "lifter", "元の声の残り具合", 15, 80, 1, integer, "少ない", "多い")
         self._fader(c, "wet", "エフェクト量", 0, 1, 0.01, percent, "原音", "シンセ")
         self._fader(c, "gate_db", "雑音カット", -80, -20, 1, decibel)
+        self._fader(c, "muffle", "こもり具合", 0, 1, 0.01, two, "はっきり", "こもる")
         self._fader(c, "volume", "出力音量", 0, 3, 0.01, two)
         c.lay.addStretch(1)
         return c
@@ -316,6 +320,7 @@ class MainWindow(QMainWindow):
         w = FaderRow(title, lo, hi, step, DEFAULTS[key], fmt, left, right)
         self._bind(key, w, w.valueChanged)
         panel.lay.addWidget(w)
+        return w
 
     def _bind(self, key, widget, signal):
         self.controls[key] = widget
@@ -336,7 +341,9 @@ class MainWindow(QMainWindow):
 
     def _set(self, key, v):
         w = self.controls[key]
-        if key == "fixed_note":
+        if key == "mode":
+            w.setValue(normalize_mode(v))
+        elif key == "fixed_note":
             i = w.findData(int(v))
             if i >= 0:
                 w.setCurrentIndex(i)
@@ -358,14 +365,120 @@ class MainWindow(QMainWindow):
         self._update_enabled()
 
     def _update_enabled(self):
-        follow = self.controls["mode"].value() == MODES[0]
-        self.fixed_cb.setEnabled(not follow)
-        self.key_cb.setEnabled(follow)
-        self.scale_cb.setEnabled(follow)
+        mode = self.controls["mode"].value()
+        synth = mode != "ソース"
+        self.key_cb.setEnabled(mode == "シンセ")
+        self.scale_cb.setEnabled(mode == "シンセ")
+        self.fixed_cb.setEnabled(mode == "一定")
+        for w in (self.wave_seg, self.chord_cb, self.controls["glide"], self.controls["noise"],
+                  self.controls["lifter"]):
+            w.setEnabled(synth)
+
+    # ---------- プリセット ----------
+    def _rebuild_presets(self, select=None):
+        holder = QWidget()
+        holder.setObjectName("presetHolder")
+        grid = QGridLayout(holder)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(8)
+        for b in self.preset_group.buttons():
+            self.preset_group.removeButton(b)
+        self.preset_buttons = []
+        items = [(n, p, False) for n, p in PRESETS] + [(n, p, True) for n, p in self.user_presets]
+        for i, (name, params, user) in enumerate(items):
+            b = QPushButton(name, objectName="preset")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(42)
+            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            b.clicked.connect(lambda _=False, p=params: self._apply_preset(p))
+            self.preset_group.addButton(b)
+            self.preset_buttons.append(b)
+            if select == name:
+                b.setChecked(True)
+            if user:
+                cell = QWidget()
+                row = QHBoxLayout(cell)
+                row.setContentsMargins(0, 0, 0, 0)
+                row.setSpacing(2)
+                more = QPushButton("⋮", objectName="more")
+                more.setCursor(Qt.PointingHandCursor)
+                more.setFixedSize(22, 42)
+                more.setToolTip("上書き保存・削除")
+                more.clicked.connect(lambda _=False, n=name, w=more: self._preset_menu(n, w))
+                row.addWidget(b, 1)
+                row.addWidget(more)
+                grid.addWidget(cell, i // 3, i % 3)
+            else:
+                grid.addWidget(b, i // 3, i % 3)
+        add = QPushButton("＋", objectName="addPreset")
+        add.setCursor(Qt.PointingHandCursor)
+        add.setFixedHeight(42)
+        add.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        add.setToolTip("いまの設定を新しいプリセットとして保存")
+        add.clicked.connect(self._add_preset)
+        n = len(items)
+        grid.addWidget(add, n // 3, n % 3)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
+        grid.setRowStretch(n // 3 + 1, 1)
+        self.preset_area.setWidget(holder)
+
+    def _current_preset_params(self):
+        p = self._params()
+        return {k: p[k] for k in PRESET_KEYS}
+
+    def _save_user_presets(self):
+        try:
+            save_user_presets(PRESETS_PATH, self.user_presets)
+        except OSError as e:
+            QMessageBox.critical(self, "Synthroat", f"プリセットを保存できませんでした。\n{e}")
+
+    def _add_preset(self):
+        name, ok = QInputDialog.getText(self, "プリセットを保存", "名前")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in BUILTIN_NAMES:
+            QMessageBox.warning(self, "Synthroat", "標準のプリセットと同じ名前は使えません。")
+            return
+        names = [n for n, _ in self.user_presets]
+        params = self._current_preset_params()
+        if name in names:
+            r = QMessageBox.question(self, "上書きの確認", f"「{name}」はすでにあります。上書きしますか？")
+            if r != QMessageBox.Yes:
+                return
+            self.user_presets[names.index(name)] = (name, params)
+        else:
+            self.user_presets.append((name, params))
+        self._save_user_presets()
+        self._rebuild_presets(select=name)
+
+    def _preset_menu(self, name, anchor):
+        menu = QMenu(self)
+        overwrite = menu.addAction("上書き保存")
+        delete = menu.addAction("削除")
+        chosen = menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        names = [n for n, _ in self.user_presets]
+        if name not in names:
+            return
+        i = names.index(name)
+        if chosen == overwrite:
+            self.user_presets[i] = (name, self._current_preset_params())
+            self._save_user_presets()
+            self._rebuild_presets(select=name)
+        elif chosen == delete:
+            r = QMessageBox.question(self, "削除の確認", f"プリセット「{name}」を削除しますか？")
+            if r == QMessageBox.Yes:
+                del self.user_presets[i]
+                self._save_user_presets()
+                self._rebuild_presets()
 
     def _apply_preset(self, params):
         self._loading = True
-        for k, v in params.items():
+        merged = {k: DEFAULTS[k] for k in PRESET_KEYS}
+        merged.update(params)
+        for k, v in merged.items():
             if k in self.controls:
                 self._set(k, v)
         self._loading = False
