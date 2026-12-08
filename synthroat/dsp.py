@@ -20,7 +20,13 @@ CHORDS = {
     "マイナー": [0, 3, 7],
     "sus4": [0, 5, 7],
 }
-MODES = ["ピッチ追従（オートチューン風）", "固定ピッチ（ロボット）"]
+MODES = ["ソース", "シンセ", "一定"]
+# 以前の設定ファイルとの互換
+LEGACY_MODES = {"ピッチ追従（オートチューン風）": "シンセ", "固定ピッチ（ロボット）": "一定"}
+
+
+def normalize_mode(m):
+    return LEGACY_MODES.get(m, m) if m in MODES or m in LEGACY_MODES else MODES[1]
 WAVES = ["ノコギリ波", "矩形波", "スーパーソウ"]
 
 
@@ -82,11 +88,16 @@ class SynthVoice:
         self.bins = np.arange(n_fft // 2 + 1)
         # 設定（GUIから書き換える）
         self.params = dict(
-            mode=MODES[0], wave=WAVES[0], key=0, scale="クロマチック（全12音）",
+            mode=MODES[1], wave=WAVES[0], key=0, scale="クロマチック（全12音）",
             chord="なし（単音）", shift=0, fixed_note=57, glide=0.3,
             formant=1.0, noise=0.15, wet=1.0, gate_db=-50.0, volume=1.0,
-            lifter=40,
+            lifter=40, muffle=0.0,
         )
+        # ソース方式（位相ボコーダーによるピッチシフト）の状態
+        self.prev_phase = np.zeros(n_fft // 2 + 1)
+        self.syn_phase = np.zeros(n_fft // 2 + 1)
+        self.expected = 2 * np.pi * self.bins * hop / n_fft
+        self.freqs = self.bins * sr / n_fft
         self.level_in = 0.0
         self.level_out = 0.0
         self.detected_note = "-"
@@ -149,6 +160,30 @@ class SynthVoice:
                 best, bd = m, abs(m - midi)
         return float(best)
 
+    def _source_shift(self, X, p):
+        """声そのものの音程を変える（位相ボコーダー）。声の太さは包絡の伸縮で別に調整する。"""
+        mag = np.abs(X)
+        phase = np.angle(X)
+        dphi = phase - self.prev_phase - self.expected
+        dphi = (dphi + np.pi) % (2 * np.pi) - np.pi
+        true_adv = self.expected + dphi
+        self.prev_phase = phase
+        env = self._envelope(mag, 40)
+        white = mag / (env + 1e-9)
+        ratio = 2.0 ** (p["shift"] / 12.0)
+        n = len(mag)
+        j = np.round(self.bins * ratio).astype(int)
+        ok = j < n
+        new_white = np.zeros(n)
+        np.add.at(new_white, j[ok], white[ok])
+        adv = self.expected.copy()
+        adv[j[ok]] = true_adv[ok] * ratio
+        self.syn_phase = (self.syn_phase + adv) % (2 * np.pi)
+        env_w = env
+        if abs(p["formant"] - 1.0) > 1e-3:
+            env_w = np.interp(self.bins / p["formant"], self.bins, env, right=0.0)
+        return new_white * env_w * np.exp(1j * self.syn_phase)
+
     # ---------- 処理本体 ----------
     def process(self, x):
         """hop サンプルの入力を受け取り hop サンプルの出力を返す。"""
@@ -173,42 +208,53 @@ class SynthVoice:
         else:
             self.detected_note = "-"
 
-        if p["mode"] == MODES[0]:
+        mode = normalize_mode(p["mode"])
+        if mode == "ソース":
+            self.carrier_note = note_name(hz_to_midi(f0) + p["shift"]) if f0 else "-"
+        if mode == "シンセ":
             src = self.last_pitch if self.last_pitch else midi_to_hz(p["fixed_note"])
             target = self._quantize(hz_to_midi(src)) + p["shift"]
         else:
             target = float(p["fixed_note"] + p["shift"])
-        g = 1.0 - p["glide"] * 0.95
-        self.cur_midi += (target - self.cur_midi) * g
-        self.carrier_note = note_name(self.cur_midi)
+        if mode != "ソース":
+            g = 1.0 - p["glide"] * 0.95
+            self.cur_midi += (target - self.cur_midi) * g
+            self.carrier_note = note_name(self.cur_midi)
 
-        # キャリア生成
-        car = np.zeros(hop)
-        voices = []
-        for iv in CHORDS[p["chord"]]:
-            if p["wave"] == "スーパーソウ":
-                for k, det in enumerate((-0.12, 0.0, 0.12)):
-                    voices.append((f"{iv}_{k}", self.cur_midi + iv + det, "ノコギリ波"))
-            else:
-                voices.append((f"{iv}", self.cur_midi + iv, p["wave"]))
-        for key, m, w in voices:
-            osc = self.oscs.setdefault(key, Oscillator())
-            car += osc.render(midi_to_hz(m), hop, self.sr, w)
-        car /= max(1, len(voices)) ** 0.5
-        unvoiced = f0 is None
-        noise_amt = p["noise"] * (3.0 if unvoiced else 1.0)
-        car += np.random.randn(hop) * noise_amt * 0.5
-        self.car_buf = np.concatenate((self.car_buf[hop:], car))
-
-        # スペクトル処理
         X = np.fft.rfft(self.in_buf * self.win)
-        C = np.fft.rfft(self.car_buf * self.win)
-        lif = int(p["lifter"])
-        env_x = self._envelope(np.abs(X), lif)
-        if abs(p["formant"] - 1.0) > 1e-3:  # フォルマント移動（声の太さ/細さ）
-            env_x = np.interp(self.bins / p["formant"], self.bins, env_x, right=env_x[-1] * 0.0)
-        env_c = self._envelope(np.abs(C), lif)
-        Y = C / (env_c + 1e-9) * env_x
+        if mode == "ソース":
+            Y = self._source_shift(X, p)
+        else:
+            # キャリア生成
+            car = np.zeros(hop)
+            voices = []
+            for iv in CHORDS[p["chord"]]:
+                if p["wave"] == "スーパーソウ":
+                    for k, det in enumerate((-0.12, 0.0, 0.12)):
+                        voices.append((f"{iv}_{k}", self.cur_midi + iv + det, "ノコギリ波"))
+                else:
+                    voices.append((f"{iv}", self.cur_midi + iv, p["wave"]))
+            for key, m, w in voices:
+                osc = self.oscs.setdefault(key, Oscillator())
+                car += osc.render(midi_to_hz(m), hop, self.sr, w)
+            car /= max(1, len(voices)) ** 0.5
+            unvoiced = f0 is None
+            noise_amt = p["noise"] * (3.0 if unvoiced else 1.0)
+            car += np.random.randn(hop) * noise_amt * 0.5
+            self.car_buf = np.concatenate((self.car_buf[hop:], car))
+
+            # スペクトル処理
+            C = np.fft.rfft(self.car_buf * self.win)
+            lif = int(p["lifter"])
+            env_x = self._envelope(np.abs(X), lif)
+            if abs(p["formant"] - 1.0) > 1e-3:  # フォルマント移動（声の太さ/細さ）
+                env_x = np.interp(self.bins / p["formant"], self.bins, env_x, right=env_x[-1] * 0.0)
+            env_c = self._envelope(np.abs(C), lif)
+            Y = C / (env_c + 1e-9) * env_x
+
+        if p.get("muffle", 0) > 0.01:  # こもり具合（ローパス）
+            fc = 12000.0 * (500.0 / 12000.0) ** p["muffle"]
+            Y = Y / (1.0 + (self.freqs / fc) ** 4)
         mag = np.abs(Y) * self.agc * self.gate_env
         e = self._band_edges
         cs = np.concatenate(([0.0], np.cumsum(mag)))
