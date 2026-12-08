@@ -15,7 +15,27 @@ from .presets import DEFAULTS, PRESETS
 from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented, title_label
 
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
+
+
+def _settings_path():
+    """設定ファイルの場所。Windows は %APPDATA%\\Synthroat、それ以外は ~/.config/synthroat。"""
+    if os.name == "nt":
+        base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Synthroat")
+    else:
+        base = os.path.join(os.path.expanduser("~"), ".config", "synthroat")
+    path = os.path.join(base, "settings.json")
+    legacy = os.path.join(APP_DIR, "settings.json")  # 以前の保存場所から引き継ぐ
+    if not os.path.exists(path) and os.path.exists(legacy):
+        try:
+            os.makedirs(base, exist_ok=True)
+            with open(legacy, "rb") as src, open(path, "wb") as dst:
+                dst.write(src.read())
+        except OSError:
+            pass
+    return path
+
+
+SETTINGS_PATH = _settings_path()
 NONE_LABEL = "聞かない"
 FIXED_NOTES = list(range(36, 85))  # C2〜C6
 
@@ -161,7 +181,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Synthroat")
-        self.setWindowIcon(QIcon(os.path.join(T.ASSETS, "icon.svg")))
+        self.setWindowIcon(QIcon(os.path.join(T.ASSETS, "icon.ico")))
         self.setStyleSheet(T.QSS)
         self.engine = Engine()
         self.controls = {}
@@ -451,6 +471,7 @@ class MainWindow(QMainWindow):
         data = dict(params=self._params(), **{"in": d.cb_in.currentText(), "out": d.cb_out.currentText(),
                                               "monitor_device": d.cb_mon.currentText()})
         try:
+            os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
             with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception:

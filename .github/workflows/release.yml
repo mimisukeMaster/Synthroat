@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Read version
+        shell: pwsh
+        run: |
+          $v = python -c "import synthroat; print(synthroat.__version__)"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and "v$v" -ne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME does not match synthroat.__version__ ($v)"
+          }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build Synthroat.exe
+        run: >
+          pyinstaller --noconfirm --clean --windowed
+          --name Synthroat
+          --icon synthroat/assets/icon.ico
+          --add-data "synthroat/assets;synthroat/assets"
+          main.py
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $p = Start-Process -FilePath "dist\Synthroat\Synthroat.exe" -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Synthroat.exe --selftest exited with $($p.ExitCode)" }
+
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path "dist\Synthroat" -DestinationPath "Synthroat-$env:VERSION-windows-portable.zip"
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DMyAppVersion=$env:VERSION" "/O$PWD" "packaging\Synthroat.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Synthroat-${{ env.VERSION }}
+          path: |
+            Synthroat-Setup-*.exe
+            Synthroat-*-windows-portable.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Synthroat ${{ env.VERSION }}
+          body_path: packaging/release-notes.md
+          files: |
+            Synthroat-Setup-*.exe
+            Synthroat-*-windows-portable.zip

@@ -1,9 +1,9 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+cd /d "%~dp0.."
 rem Everything is installed inside this folder (.tools / .python / .venv).
-set "UV_PYTHON_INSTALL_DIR=%~dp0.python"
-set "UV_CACHE_DIR=%~dp0.uv-cache"
+set "UV_PYTHON_INSTALL_DIR=%~dp0..\.python"
+set "UV_CACHE_DIR=%~dp0..\.uv-cache"
 
 echo [1/3] Preparing uv (project-local) ...
 if exist ".tools\Scripts\uv.exe" goto have_uv
@@ -29,7 +29,7 @@ echo [3/3] Installing packages (numpy, sounddevice, PySide6-Essentials) ...
 if errorlevel 1 goto fail
 
 echo.
-echo Done. Double-click run.bat to start Synthroat.
+echo Done. Run scripts\run-dev.bat to start Synthroat.
 pause
 exit /b 0
 
