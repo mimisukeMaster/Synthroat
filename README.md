@@ -5,12 +5,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-bb0000.svg)](https://opensource.org/licenses/MIT)
 <img src="https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white">
 <img src="https://img.shields.io/github/repo-size/mimisukeMaster/Synthroat?logo=gitlfs&color=ff69b4">
+[![Release](https://img.shields.io/github/v/release/mimisukeMaster/Synthroat?color=ef7a5f)](https://github.com/mimisukeMaster/Synthroat/releases/latest)
 
 <img src="docs/screenshot.png">
 
 Synthroatは、マイクで拾った声をリアルタイムでシンセサイザーの音色に変換するボイスチェンジャーです。
 
 変換した音声は仮想オーディオケーブルへ出力されるため、DiscordなどのボイスチャットでそのままVCの相手に届けることができます。
+
+### [⬇ Windows版をダウンロード（最新リリース）](https://github.com/mimisukeMaster/Synthroat/releases/latest)
 
 ## Features
 
@@ -42,53 +45,24 @@ Synthroatは、マイクで拾った声をリアルタイムでシンセサイ�
 
 ## Getting Started
 
-Windowsでのセットアップ手順です。
-
 ### Requirements
-- Windows 10 / 11
-- Python (3.10+、セットアップの足がかりとしてのみ使用)
+- Windows 10 / 11（64bit）
 - [VB-CABLE Virtual Audio Device](https://vb-audio.com/Cable/)（無料）
 
-### 1. Clone the repository
-```bash
-git clone https://github.com/mimisukeMaster/Synthroat.git
-cd Synthroat
-```
-
-### 2. Install VB-CABLE
+### 1. Install VB-CABLE
 
 [VB-AUDIOの公式サイト](https://vb-audio.com/Cable/)からVB-CABLEをダウンロードし、zipを展開して`VBCABLE_Setup_x64.exe`を**管理者として実行**→「Install Driver」を押します。インストール後、PCを再起動してください。
 
-### 3. Setup
+### 2. Install Synthroat
 
-`setup.bat`をダブルクリックします。PCに入っているPython（python.org版・Anaconda版のどちらでも可）を足がかりに[uv](https://github.com/astral-sh/uv)を用意し、スタンドアロンのPython 3.12と依存関係をすべてリポジトリ内にインストールします。
+[Releases](https://github.com/mimisukeMaster/Synthroat/releases/latest)から`Synthroat-Setup-x.y.z.exe`をダウンロードして実行します。インストールが終わるとスタートメニューに「Synthroat」が追加されます。アンインストールは Windows の「設定」→「アプリ」から行えます。
 
-```
-Synthroat
-├─ .tools      uv 本体
-├─ .python     スタンドアロンの Python 3.12
-└─ .venv       アプリ用の仮想環境
-```
+インストールせずに使いたい場合は、`Synthroat-x.y.z-windows-portable.zip`を展開して`Synthroat.exe`を起動してください。
 
-PC本体のPython環境には何も追加されません。Anacondaに同梱されているPythonは古いMSVCランタイムを読み込むため、新しいPySide6が起動できないことがあります。そのため、アプリ用の環境には専用のPythonを使います。
+> [!NOTE]
+> コード署名をしていないため、初回起動時に「Windows によって PC が保護されました」という画面が出ることがあります。その場合は「詳細情報」→「実行」で起動できます。
 
-手動で行う場合は以下の通りです。
-
-```cmd
-python -m venv .tools
-.tools\Scripts\pip install uv
-set UV_PYTHON_INSTALL_DIR=%CD%\.python
-.tools\Scripts\uv venv .venv --python 3.12 --python-preference only-managed
-.tools\Scripts\uv pip install --python .venv\Scripts\python.exe -r requirements.txt
-```
-
-### 4. Run
-
-`run.bat`をダブルクリックするか、以下を実行します。
-
-```cmd
-.venv\Scripts\python main.py
-```
+### 3. First launch
 
 起動したら、右上の「接続設定」で次のように選びます（初回のみ）。
 
@@ -100,7 +74,7 @@ set UV_PYTHON_INSTALL_DIR=%CD%\.python
 
 あとは「ON / OFF」を押して、声のタイプを選ぶだけです。
 
-### 5. Discord Settings
+### 4. Discord Settings
 
 ユーザー設定 → 音声・ビデオ で以下のように設定します。
 
@@ -127,22 +101,24 @@ Discordの音声処理が有効だとシンセ音がノイズとして削られ�
 | ノイズゲート | この音量より小さい音を消します。話していないときに周りの音を拾う場合に上げます |
 | 出力音量 | 相手に送る音量です |
 
-スライダーはドラッグのほか、マウスホイール（Shift で大きく）や矢印キーでも動かせます。ダブルクリックで初期値に戻ります。設定は終了時に`settings.json`へ保存され、次回起動時に復元されます。
+スライダーはドラッグのほか、マウスホイール（Shift で大きく）や矢印キーでも動かせます。ダブルクリックで初期値に戻ります。設定は終了時に`%APPDATA%\Synthroat\settings.json`へ保存され、次回起動時に復元されます。
 
 ## Directory
 ```
 Synthroat
 │  main.py            エントリーポイント
 │  requirements.txt
-│  setup.bat / run.bat
-└─ synthroat
-   │  dsp.py          ボコーダー・ピッチ検出・オシレーター
-   │  engine.py       オーディオ入出力（sounddevice）
-   │  ui.py           メインウィンドウと設定画面
-   │  widgets.py      電源ボタン・スライダー等の部品
-   │  theme.py        配色とスタイルシート
-   │  presets.py      プリセットと初期値
-   └─ assets
+├─ synthroat
+│  │  dsp.py          ボコーダー・ピッチ検出・オシレーター
+│  │  engine.py       オーディオ入出力（sounddevice）
+│  │  ui.py           メインウィンドウと接続設定
+│  │  widgets.py      ON/OFFボタン・フェーダー・表示窓などの部品
+│  │  theme.py        配色とスタイルシート
+│  │  presets.py      プリセットと初期値
+│  └─ assets
+├─ packaging          インストーラー（Inno Setup）とリリースノート
+├─ scripts            開発用のセットアップ・起動スクリプト
+└─ .github/workflows  リリース用のビルド（GitHub Actions）
 ```
 
 ## Troubleshooting
@@ -151,6 +127,28 @@ Synthroat
 - **相手に聞こえない**：Discordの入力デバイスが`CABLE Output`になっているか、話したときに表示窓のメーターが動くかを確認してください。
 - **遅延が気になる**：`Windows WASAPI`のデバイス同士にすると短くなる場合があります。
 - **言葉が聞き取りにくい**：「子音の明瞭さ」「元の声の残り具合」を上げるか、「エフェクト量」を少し下げてください。
+
+## Development
+
+ソースから動かす場合の手順です。
+
+```cmd
+git clone https://github.com/mimisukeMaster/Synthroat.git
+cd Synthroat
+scripts\setup-dev.bat
+scripts\run-dev.bat
+```
+
+`setup-dev.bat`は、PCに入っているPythonを足がかりに[uv](https://github.com/astral-sh/uv)を用意し、スタンドアロンのPython 3.12と依存関係をリポジトリ内（`.tools`・`.python`・`.venv`）にインストールします。PC本体のPython環境には何も追加されません。
+
+### Release
+
+`synthroat/__init__.py`の`__version__`を更新してコミットし、同じ番号のタグをpushすると、GitHub Actionsが`Synthroat.exe`とインストーラーをビルドしてReleasesに公開します。
+
+```cmd
+git tag v1.0.0
+git push origin v1.0.0
+```
 
 ## Roadmap
 
@@ -162,6 +160,8 @@ Synthroat
       - [x] VB-CABLEへの出力とモニター出力
   - [x] UI
       - [x] PySide6によるデスクトップUI・プリセット
+  - [x] 配布
+      - [x] Windows用インストーラーとポータブル版（GitHub Releases）
   - [ ] ブラッシュアップ
       - [ ] グローバルホットキーでのON/OFF切り替え
       - [ ] ユーザープリセットの保存
