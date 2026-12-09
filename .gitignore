@@ -4,7 +4,6 @@
 .uv-cache/
 __pycache__/
 *.pyc
-settings.json
 build/
 dist/
 *.spec
