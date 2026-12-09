@@ -16,7 +16,6 @@ from .presets import (DEFAULTS, PRESETS, PRESET_KEYS, BUILTIN_NAMES, user_preset
                       load_user_presets, save_user_presets)
 from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented, title_label
 
-APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _settings_path():
@@ -25,16 +24,7 @@ def _settings_path():
         base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Synthroat")
     else:
         base = os.path.join(os.path.expanduser("~"), ".config", "synthroat")
-    path = os.path.join(base, "settings.json")
-    legacy = os.path.join(APP_DIR, "settings.json")  # 以前の保存場所から引き継ぐ
-    if not os.path.exists(path) and os.path.exists(legacy):
-        try:
-            os.makedirs(base, exist_ok=True)
-            with open(legacy, "rb") as src, open(path, "wb") as dst:
-                dst.write(src.read())
-        except OSError:
-            pass
-    return path
+    return os.path.join(base, "settings.json")
 
 
 SETTINGS_PATH = _settings_path()
@@ -218,6 +208,8 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(QIcon(os.path.join(T.ASSETS, "icon.ico")))
         self.setStyleSheet(T.QSS)
         self.engine = Engine()
+        # 変更のたびに書き込まないよう、操作が止まって 1 秒後にまとめて保存する
+        self.save_timer = QTimer(self, singleShot=True, interval=1000, timeout=self._save_settings)
         self.controls = {}
         self._loading = True  # 構築中は値の反映をしない
 
@@ -324,7 +316,7 @@ class MainWindow(QMainWindow):
         self.wave_seg = wave = Segmented(WAVES, ["ノコギリ波", "矩形波", "厚いノコギリ波"])
         self._bind("wave", wave, wave.changed)
         c.lay.addWidget(wave)
-        self.chord_cb = chord = QComboBox()
+        chord = QComboBox()
         chord.addItems(list(CHORDS))
         self._bind("chord", chord, chord.currentTextChanged)
         c.lay.addWidget(self._label("和音"))
@@ -394,6 +386,7 @@ class MainWindow(QMainWindow):
         if self.engine.dsp is not None:
             self.engine.dsp.params.update(p)
         self._update_enabled()
+        self.save_timer.start()
 
     def _update_enabled(self):
         mode = self.controls["mode"].value()
@@ -530,6 +523,7 @@ class MainWindow(QMainWindow):
         if self._loading:
             return
         self._update_status()
+        self.save_timer.start()
         if self.engine.running:  # 動作中に変えたら繋ぎ直す
             self._restart()
 
@@ -617,7 +611,7 @@ class MainWindow(QMainWindow):
         level = float(np.clip((db + 60) / 50, 0, 1))
         voiced = d.gate_env > 0.3
         note = d.carrier_note if voiced else "—"
-        sub = f"声 {d.detected_note if d.detected_note != '-' else '—'} → シンセ {note}"
+        sub = f"声 {d.detected_note if d.detected_note != '-' else '—'} → 変換後 {note}"
         self.lcd.set_state(note, sub, level)
 
     # ---------- 設定の保存 ----------
@@ -658,8 +652,10 @@ class MainWindow(QMainWindow):
                                               "latency": d.latency.value()})
         try:
             os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
-            with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+            tmp = SETTINGS_PATH + ".tmp"  # 書き込み途中で落ちても設定が壊れないよう、置き換えで保存する
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, SETTINGS_PATH)
         except Exception:
             pass
 
