@@ -39,13 +39,23 @@ PRESETS = [
 BUILTIN_NAMES = {n for n, _ in PRESETS}
 
 
+def _same(a, b):
+    if isinstance(a, float) or isinstance(b, float):
+        return isinstance(a, (int, float)) and isinstance(b, (int, float)) and abs(a - b) < 1e-6
+    return a == b
+
+
 def _format_preset(name, params):
     """PRESETS の1行分のソースを作る（初期値と違う項目だけ書く）。"""
     def lit(v):
-        return json.dumps(v, ensure_ascii=False) if isinstance(v, str) else repr(v)
+        if isinstance(v, str):
+            return json.dumps(v, ensure_ascii=False)
+        if isinstance(v, float):  # スライダー由来の 0.47000000000000003 のような誤差を丸める
+            return repr(round(v, 4))
+        return repr(v)
 
     args = [f"{k}={lit(params[k])}" for k in PRESET_KEYS
-            if k in params and (k == "mode" or params[k] != DEFAULTS[k])]
+            if k in params and (k == "mode" or not _same(params[k], DEFAULTS[k]))]
     head = f"    ({lit(name)}, _p("
     lines, cur = [], head
     for i, a in enumerate(args):
