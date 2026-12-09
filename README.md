@@ -159,7 +159,7 @@ scripts\run-dev.bat
 
 初回は`run-dev.bat`だけを実行しても、自動でセットアップしてから起動します。`setup-dev.bat`をもう一度実行しても、既存の`.venv`はそのまま使い、パッケージの更新だけを行います（作り直す場合は`scripts\setup-dev.bat --clean`）。
 
-`run-dev.bat`で起動すると開発者モード（タイトルに「開発者モード」と表示）になり、標準プリセットにも ⋮ が付きます。⋮ の「上書き保存（presets.py）」で、いまの設定がそのプリセットの値として`synthroat/presets.py`に書き込まれます。配布版の`Synthroat.exe`では開発者モードになりません。
+`run-dev.bat`で起動すると開発者モード（タイトルに「開発者モード」と表示）になり、標準プリセットにも ⋮ が付きます。⋮ の「上書き保存」で、いまの設定がそのプリセットの値として`synthroat/presets.py`に書き込まれます。配布版の`Synthroat.exe`では開発者モードになりません。
 
 ### Release
 

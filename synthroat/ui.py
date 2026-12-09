@@ -428,7 +428,7 @@ class MainWindow(QMainWindow):
                 more = QPushButton("⋮", objectName="more")
                 more.setCursor(Qt.PointingHandCursor)
                 more.setFixedSize(22, 42)
-                more.setToolTip("上書き保存・削除" if user else "上書き保存（presets.py に書き込みます）")
+                more.setToolTip("上書き保存・削除" if user else "上書き保存")
                 more.clicked.connect(lambda _=False, n=name, w=more, u=user: self._preset_menu(n, w, u))
                 row.addWidget(b, 1)
                 row.addWidget(more)
@@ -481,7 +481,7 @@ class MainWindow(QMainWindow):
     def _preset_menu(self, name, anchor, user=True):
         menu = QMenu(self)
         if not user:  # 開発者モードの標準プリセット
-            overwrite = menu.addAction("上書き保存（presets.py）")
+            overwrite = menu.addAction("上書き保存")
             if menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft())) == overwrite:
                 try:
                     save_builtin_preset(name, self._current_preset_params())
