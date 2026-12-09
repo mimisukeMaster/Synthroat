@@ -25,9 +25,11 @@ MODES = ["ソース", "シンセ", "一定"]
 LEGACY_MODES = {"ピッチ追従（オートチューン風）": "シンセ", "固定ピッチ（ロボット）": "一定"}
 
 
+WAVES = ["ノコギリ波", "矩形波", "スーパーソウ"]
+
+
 def normalize_mode(m):
     return LEGACY_MODES.get(m, m) if m in MODES or m in LEGACY_MODES else MODES[1]
-WAVES = ["ノコギリ波", "矩形波", "スーパーソウ"]
 
 
 def midi_to_hz(m):
@@ -82,6 +84,10 @@ class SynthVoice:
         self.pitch_buf = np.zeros(max(n_fft, int(1024 * sr / 48000)))
         # 処理の細かさが変わっても、ゲートや自動ゲインの効き方（時間）を揃える
         self._k = hop / 256.0
+        # 音程の検出は約5ms ごとで十分なので、処理単位が細かいときは間引いて負荷を下げる
+        self._pitch_every = max(1, int(round(256 / hop)))
+        self._pitch_count = 0
+        self._f0 = None
         self.car_buf = np.zeros(n_fft)
         self.ola = np.zeros(n_fft)
         self.oscs = {}
@@ -103,14 +109,9 @@ class SynthVoice:
         self.expected = 2 * np.pi * self.bins * hop / n_fft
         self.freqs = self.bins * sr / n_fft
         self.level_in = 0.0
-        self.level_out = 0.0
         self.detected_note = "-"
         self.detected_hz = 0.0
         self.carrier_note = "-"
-        # 可視化用（対数間隔のバンド）
-        edges = np.geomspace(80, min(12000, sr / 2 - 1), 49) / (sr / n_fft)
-        self._band_edges = np.clip(edges.astype(int), 1, n_fft // 2)
-        self.spectrum = np.zeros(48)
 
     # ---------- 解析系 ----------
     def _envelope(self, mag, lifter):
@@ -206,7 +207,7 @@ class SynthVoice:
     def process(self, x):
         """hop サンプルの入力を受け取り hop サンプルの出力を返す。"""
         p = self.params
-        hop, n = self.hop, self.n_fft
+        hop = self.hop
         x = np.asarray(x, dtype=np.float64)
         self.in_buf = np.concatenate((self.in_buf[hop:], x))
         self.pitch_buf = np.concatenate((self.pitch_buf[hop:], x))
@@ -219,7 +220,13 @@ class SynthVoice:
         self.gate_env += ((1.0 if open_ else 0.0) - self.gate_env) * c
 
         # ピッチ決定
-        f0 = self._detect_pitch(self.pitch_buf) if open_ else None
+        if not open_:
+            self._f0, self._pitch_count = None, 0
+        else:
+            if self._pitch_count == 0:
+                self._f0 = self._detect_pitch(self.pitch_buf)
+            self._pitch_count = (self._pitch_count + 1) % self._pitch_every
+        f0 = self._f0
         if f0 is not None:
             self.last_pitch = f0
             m = hz_to_midi(f0)
@@ -275,11 +282,6 @@ class SynthVoice:
         if p.get("muffle", 0) > 0.01:  # こもり具合（ローパス）
             fc = 12000.0 * (500.0 / 12000.0) ** p["muffle"]
             Y = Y / (1.0 + (self.freqs / fc) ** 4)
-        mag = np.abs(Y) * self.agc * self.gate_env
-        e = self._band_edges
-        cs = np.concatenate(([0.0], np.cumsum(mag)))
-        bands = (cs[np.maximum(e[1:], e[:-1] + 1)] - cs[e[:-1]]) / np.maximum(e[1:] - e[:-1], 1)
-        self.spectrum = 0.6 * self.spectrum + 0.4 * bands
         y = np.fft.irfft(Y) * self.win * self.ola_norm
         self.ola += y
         out = self.ola[:hop].copy()
@@ -295,5 +297,4 @@ class SynthVoice:
         dry = self.in_buf[:hop]  # OLA の遅延に合わせた原音
         y = (p["wet"] * wet + (1.0 - p["wet"]) * dry) * p["volume"]
         y = np.tanh(y * 1.2) / 1.2  # ソフトクリップ
-        self.level_out = np.sqrt(np.mean(y ** 2) + 1e-12)
         return y.astype(np.float32)
