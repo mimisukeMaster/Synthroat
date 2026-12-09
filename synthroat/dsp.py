@@ -78,6 +78,10 @@ class SynthVoice:
         self.win = np.hanning(n_fft + 1)[:-1].astype(np.float64)
         self.ola_norm = 1.0 / (np.sum(self.win ** 2) / hop)
         self.in_buf = np.zeros(n_fft)
+        # 音程の検出には、FFT が短いとき（低遅延）でも低い声が拾えるよう長めの履歴を使う
+        self.pitch_buf = np.zeros(max(n_fft, int(1024 * sr / 48000)))
+        # 処理の細かさが変わっても、ゲートや自動ゲインの効き方（時間）を揃える
+        self._k = hop / 256.0
         self.car_buf = np.zeros(n_fft)
         self.ola = np.zeros(n_fft)
         self.oscs = {}
@@ -95,7 +99,7 @@ class SynthVoice:
         )
         # ソース方式（位相ボコーダーによるピッチシフト）の状態
         self.prev_phase = np.zeros(n_fft // 2 + 1)
-        self.syn_phase = np.zeros(n_fft // 2 + 1)
+        self.syn_phases = {}  # 重ねる声（和音）ごとの合成位相
         self.expected = 2 * np.pi * self.bins * hop / n_fft
         self.freqs = self.bins * sr / n_fft
         self.level_in = 0.0
@@ -161,7 +165,10 @@ class SynthVoice:
         return float(best)
 
     def _source_shift(self, X, p):
-        """声そのものの音程を変える（位相ボコーダー）。声の太さは包絡の伸縮で別に調整する。"""
+        """声そのものの音程を変える（位相ボコーダー）。声の太さは包絡の伸縮で別に調整する。
+
+        和音が選ばれていれば、高さの違う声を同時に作って重ねる。
+        """
         mag = np.abs(X)
         phase = np.angle(X)
         dphi = phase - self.prev_phase - self.expected
@@ -170,19 +177,30 @@ class SynthVoice:
         self.prev_phase = phase
         env = self._envelope(mag, 40)
         white = mag / (env + 1e-9)
-        ratio = 2.0 ** (p["shift"] / 12.0)
-        n = len(mag)
-        j = np.round(self.bins * ratio).astype(int)
-        ok = j < n
-        new_white = np.zeros(n)
-        np.add.at(new_white, j[ok], white[ok])
-        adv = self.expected.copy()
-        adv[j[ok]] = true_adv[ok] * ratio
-        self.syn_phase = (self.syn_phase + adv) % (2 * np.pi)
         env_w = env
         if abs(p["formant"] - 1.0) > 1e-3:
             env_w = np.interp(self.bins / p["formant"], self.bins, env, right=0.0)
-        return new_white * env_w * np.exp(1j * self.syn_phase)
+        n = len(mag)
+        ivs = CHORDS[p["chord"]]
+        Y = np.zeros(n, dtype=np.complex128)
+        for iv in ivs:
+            ratio = 2.0 ** ((p["shift"] + iv) / 12.0)
+            j = np.round(self.bins * ratio).astype(int)
+            ok = j < n
+            new_white = np.zeros(n)
+            np.add.at(new_white, j[ok], white[ok])
+            adv = self.expected.copy()
+            adv[j[ok]] = true_adv[ok] * ratio
+            ph = self.syn_phases.get(iv)
+            if ph is None:
+                ph = np.zeros(n)
+            ph = (ph + adv) % (2 * np.pi)
+            self.syn_phases[iv] = ph
+            Y += new_white * np.exp(1j * ph)
+        for iv in list(self.syn_phases):
+            if iv not in ivs:
+                del self.syn_phases[iv]
+        return Y * env_w / len(ivs) ** 0.5
 
     # ---------- 処理本体 ----------
     def process(self, x):
@@ -191,15 +209,17 @@ class SynthVoice:
         hop, n = self.hop, self.n_fft
         x = np.asarray(x, dtype=np.float64)
         self.in_buf = np.concatenate((self.in_buf[hop:], x))
+        self.pitch_buf = np.concatenate((self.pitch_buf[hop:], x))
         rms = np.sqrt(np.mean(self.in_buf[-hop * 2:] ** 2) + 1e-12)
         self.level_in = rms
 
         # ゲート（無音時のノイズを出さない）
         open_ = 20 * np.log10(rms + 1e-12) > p["gate_db"]
-        self.gate_env += ((1.0 if open_ else 0.0) - self.gate_env) * (0.5 if open_ else 0.08)
+        c = 1.0 - (1.0 - (0.5 if open_ else 0.08)) ** self._k
+        self.gate_env += ((1.0 if open_ else 0.0) - self.gate_env) * c
 
         # ピッチ決定
-        f0 = self._detect_pitch(self.in_buf) if open_ else None
+        f0 = self._detect_pitch(self.pitch_buf) if open_ else None
         if f0 is not None:
             self.last_pitch = f0
             m = hz_to_midi(f0)
@@ -210,14 +230,14 @@ class SynthVoice:
 
         mode = normalize_mode(p["mode"])
         if mode == "ソース":
-            self.carrier_note = note_name(hz_to_midi(f0) + p["shift"]) if f0 else "-"
+            self.carrier_note = note_name(hz_to_midi(f0) + p["shift"] + CHORDS[p["chord"]][0]) if f0 else "-"
         if mode == "シンセ":
             src = self.last_pitch if self.last_pitch else midi_to_hz(p["fixed_note"])
             target = self._quantize(hz_to_midi(src)) + p["shift"]
         else:
             target = float(p["fixed_note"] + p["shift"])
         if mode != "ソース":
-            g = 1.0 - p["glide"] * 0.95
+            g = 1.0 - (p["glide"] * 0.95) ** self._k
             self.cur_midi += (target - self.cur_midi) * g
             self.carrier_note = note_name(self.cur_midi)
 
@@ -269,7 +289,7 @@ class SynthVoice:
         orms = np.sqrt(np.mean(out ** 2) + 1e-12)
         if open_ and orms > 1e-6:
             target_g = np.clip(rms / orms, 0.1, 20.0)
-            self.agc += (target_g - self.agc) * 0.05
+            self.agc += (target_g - self.agc) * (1.0 - 0.95 ** self._k)
         wet = out * self.agc * self.gate_env
 
         dry = self.in_buf[:hop]  # OLA の遅延に合わせた原音
