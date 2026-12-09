@@ -2,24 +2,19 @@
 import os
 import sys
 
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
 
 BODY = "#201d1b"
 PANEL = "#2a2624"
 PANEL_BORDER = "#3a3532"
 BTN_BORDER = "#4a4440"
 TEXT = "#ede6da"
-LABEL = "#ede6da"
 MUTED = "#8f877d"
 FAINT = "#4a4440"
 CORAL = "#ef7a5f"
 TEAL = "#4fa8a0"
 INK = "#201d1b"
 TRACK = "#3a3532"
-# 旧名との互換
-AMBER = CORAL
-AMBER_DIM = MUTED
-LED_RED = TEAL
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets").replace("\\", "/")
 if sys.platform == "win32":
@@ -31,7 +26,6 @@ elif sys.platform == "darwin":
 else:
     FONT = '"Noto Sans CJK JP", sans-serif'
     MONO_FAMILY = "DejaVu Sans Mono"
-MONO = f'"{MONO_FAMILY}", monospace'
 
 
 def mono_font(pt, bold=True):

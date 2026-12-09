@@ -1,7 +1,7 @@
 """自前で描画するウィジェット。"""
 import numpy as np
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal
-from PySide6.QtGui import QPainter, QColor, QLinearGradient, QRadialGradient, QPen, QFont, QFontMetrics
+from PySide6.QtGui import QPainter, QColor, QPen, QFont, QFontMetrics
 from PySide6.QtWidgets import (QAbstractButton, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
                                QButtonGroup, QFrame)
 
@@ -10,8 +10,6 @@ from . import theme as T
 
 class WoodBody(QWidget):
     """筐体の土台（単色）。"""
-
-    SIDE = 0
 
     def paintEvent(self, e):
         p = QPainter(self)
