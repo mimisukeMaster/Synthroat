@@ -6,7 +6,7 @@ import sounddevice as sd
 
 from .dsp import SynthVoice
 
-HOP = 256
+SEP = "  · "  # 表示名の「デバイス名」と「方式名」の区切り
 
 # 遅延の設定ごとの（FFT長, 1回の処理長）。48kHz 以下での値で、それより高い周波数では倍にする
 LATENCY_MODES = {"低遅延": (512, 128), "標準": (1024, 256)}
@@ -35,8 +35,9 @@ class Fifo:
         with self.lock:
             self.max_push = max(self.max_push, len(x))
             self.buf = np.concatenate((self.buf, x))
+            # 通常は目標量の前後に収まる。それを大きく超えたらクロックのずれなので目標量まで詰める
             t = self._target()
-            if len(self.buf) > t * 2:
+            if len(self.buf) > t + self.max_push + self.max_pop:
                 self.buf = self.buf[-t:]
 
     def pop(self, n):
@@ -85,9 +86,6 @@ def list_devices():
         if d["max_output_channels"] > 0:
             outs.append((i, name))
     return ins, outs
-
-
-SEP = "  · "
 
 
 def split_name(display):
