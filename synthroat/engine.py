@@ -6,7 +6,7 @@ import sounddevice as sd
 
 from .dsp import SynthVoice
 
-SEP = "  · "  # 表示名の「デバイス名」と「方式名」の区切り
+SEP = "  · "  # 以前の表示名（「デバイス名  · 方式名」）の区切り。古い設定の読み込みに使う
 
 # 遅延の設定ごとの（FFT長, 1回の処理長）。48kHz 以下での値で、それより高い周波数では倍にする
 LATENCY_MODES = {"低遅延": (512, 128), "標準": (1024, 256)}
@@ -78,18 +78,44 @@ def _extra(dev):
     return None
 
 
+# 同じデバイスが複数の方式で並ぶときに使う順（WASAPI のほうが遅延が小さい）。
+# WDM-KS は不安定で名前も読みにくいので使わない。
+API_ORDER = ("Windows WASAPI", "MME", "Windows DirectSound")
+# 実体のない「既定のデバイスへの振り分け」用の項目
+HIDDEN_NAMES = ("サウンド マッパー", "Sound Mapper", "プライマリ サウンド", "Primary Sound")
+
+
 def list_devices():
-    """(入力デバイス一覧, 出力デバイス一覧) を [(index, 表示名)] で返す。"""
+    """(入力デバイス一覧, 出力デバイス一覧) を返す。
+
+    Windows では同じデバイスが方式（MME・DirectSound・WASAPI など）ごとに並ぶので、1つにまとめる。
+    各要素は (使うデバイス番号, 表示名, {方式名: デバイス番号})。使う番号は WASAPI を優先する。
+    """
     devs = sd.query_devices()
     apis = sd.query_hostapis()
-    ins, outs = [], []
-    for i, d in enumerate(devs):
-        name = f"{d['name']}{SEP}{apis[d['hostapi']]['name']}"
-        if d["max_input_channels"] > 0:
-            ins.append((i, name))
-        if d["max_output_channels"] > 0:
-            outs.append((i, name))
-    return ins, outs
+
+    def api_of(i):
+        return apis[devs[i]["hostapi"]]["name"]
+
+    order = sorted((i for i in range(len(devs)) if api_of(i) in API_ORDER),
+                   key=lambda i: (API_ORDER.index(api_of(i)), i))
+    groups = {"in": [], "out": []}
+    for i in order:
+        d, api = devs[i], api_of(i)
+        raw = d["name"]  # 比較には切り詰められたままの名前を使う
+        name = raw.strip()
+        if not name or any(h in name for h in HIDDEN_NAMES):
+            continue
+        for kind, ch in (("in", "max_input_channels"), ("out", "max_output_channels")):
+            if d[ch] <= 0:
+                continue
+            for g in groups[kind]:
+                if api not in g[2] and same_device(g[1], raw):
+                    g[2][api] = i
+                    break
+            else:
+                groups[kind].append([i, name, {api: i}])
+    return ([tuple(g) for g in groups["in"]], [tuple(g) for g in groups["out"]])
 
 
 def split_name(display):
@@ -99,11 +125,13 @@ def split_name(display):
 
 
 def same_device(a, b):
-    """方式違いの同じデバイスか。MME は名前を31文字で切るので前方一致で比べる。"""
-    a, b = a.strip(), b.strip()
-    if not a or not b:
+    """方式違いの同じデバイスか。MME は名前を31文字で切る（末尾が空白のことも）ので、前方一致で比べる。"""
+    if not a.strip() or not b.strip():
         return False
-    return a == b or (min(len(a), len(b)) >= 31 and (a.startswith(b) or b.startswith(a)))
+    if a.strip() == b.strip():
+        return True
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= 31 and long_.strip().startswith(short.strip())
 
 
 def default_input():

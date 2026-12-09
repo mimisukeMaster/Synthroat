@@ -57,24 +57,16 @@ def is_cable(name):
     return "CABLE" in name.upper()
 
 
-# 同じデバイスが複数の方式で並ぶときに優先する順（WASAPI のほうが遅延が小さい）
-API_ORDER = ("Windows WASAPI", "MME", "Windows DirectSound")
+ALTS_ROLE = Qt.UserRole + 1  # コンボの各項目に持たせる {方式名: デバイス番号}
 
 
-def api_rank(display):
-    api = split_name(display)[1]
-    return API_ORDER.index(api) if api in API_ORDER else len(API_ORDER)
-
-
-def find_equivalent(cb, display, api=None):
-    """コンボ内から同じデバイスを探す。api を指定すればその方式、なければ WASAPI 優先。"""
+def find_equivalent(cb, display):
+    """保存されていた表示名（以前の「名前  · 方式」形式も可）と同じデバイスをコンボから探す。"""
     base = split_name(display)[0]
-    hits = [i for i in range(cb.count())
-            if cb.itemData(i) is not None and same_device(split_name(cb.itemText(i))[0], base)]
-    if api is not None:
-        hits = [i for i in hits if split_name(cb.itemText(i))[1] == api]
-    hits.sort(key=lambda i: api_rank(cb.itemText(i)))
-    return hits[0] if hits else None
+    for i in range(cb.count()):
+        if cb.itemData(i) is not None and same_device(cb.itemText(i), base):
+            return i
+    return None
 
 
 class DeviceDialog(QDialog):
@@ -138,7 +130,7 @@ class DeviceDialog(QDialog):
         keep = {cb: cb.currentText() for cb in (self.cb_in, self.cb_out, self.cb_mon)}
         self._fill(self.cb_in, ins)
         self._fill(self.cb_out, outs)
-        self._fill(self.cb_mon, [(i, n) for i, n in outs if not is_cable(n)], with_none=True)
+        self._fill(self.cb_mon, [g for g in outs if not is_cable(g[1])], with_none=True)
         for cb, t in keep.items():
             if t:
                 cb.setCurrentText(t)
@@ -157,11 +149,11 @@ class DeviceDialog(QDialog):
 
     @staticmethod
     def _select_by_index(cb, dev):
-        """デバイス番号で選ぶ。同じデバイスが WASAPI にもあればそちらにする。"""
+        """デバイス番号（どの方式の番号でもよい）で選ぶ。"""
         for i in range(cb.count()):
-            if cb.itemData(i) is not None and cb.itemData(i) == dev:
-                j = find_equivalent(cb, cb.itemText(i))
-                cb.setCurrentIndex(i if j is None else j)
+            alts = cb.itemData(i, ALTS_ROLE)
+            if alts and dev in alts.values():
+                cb.setCurrentIndex(i)
                 return True
         return False
 
@@ -175,18 +167,17 @@ class DeviceDialog(QDialog):
             n = cb.itemText(i)
             if cb.itemData(i) is None:
                 continue
-            score = (10 if any(k in n for k in ("Speaker", "スピーカー", "Headphone", "ヘッドホン")) else 0) - \
-                    api_rank(n)
+            score = 1 if any(k in n for k in ("Speaker", "スピーカー", "Headphone", "ヘッドホン")) else 0
             if best is None or score > best[0]:
                 best = (score, i)
         if best:
             cb.setCurrentIndex(best[1])
 
     def cable_index(self):
-        names = [self.cb_out.itemText(i) for i in range(self.cb_out.count())]
-        cable = [i for i, n in enumerate(names) if "CABLE Input" in n]
-        cable.sort(key=lambda i: api_rank(names[i]))
-        return (cable or [None])[0]
+        for i in range(self.cb_out.count()):
+            if "CABLE Input" in self.cb_out.itemText(i):
+                return i
+        return None
 
     @staticmethod
     def _fill(cb, items, with_none=False):
@@ -194,8 +185,9 @@ class DeviceDialog(QDialog):
         cb.clear()
         if with_none:
             cb.addItem(NONE_LABEL, None)
-        for idx, name in items:
+        for idx, name, alts in items:
             cb.addItem(name, idx)
+            cb.setItemData(cb.count() - 1, alts, ALTS_ROLE)
         cb.blockSignals(False)
 
 
@@ -558,8 +550,8 @@ class MainWindow(QMainWindow):
         except Exception as e:
             if not self._fallback_to_mme(p, latency):
                 QMessageBox.critical(self, "開始できませんでした",
-                                     f"{e}\n\n「接続設定」で、3つのデバイスを名前の後ろが同じもの"
-                                     "（例：すべて MME）にそろえると動くことが多いです。")
+                                     f"{e}\n\nほかのアプリがデバイスを使っていないか確認し、"
+                                     "「接続設定」の「デバイスを再検出」を押してからもう一度試してください。")
                 self._force_off()
                 return
         self._set_live(True)
@@ -568,28 +560,18 @@ class MainWindow(QMainWindow):
     def _fallback_to_mme(self, p, latency):
         """WASAPI で開けなかったとき、同じデバイスの MME 版で開き直す。"""
         d = self.dialog
-        combos = (d.cb_in, d.cb_out, d.cb_mon)
-        if not any(split_name(cb.currentText())[1] == "Windows WASAPI" for cb in combos):
+        devs, changed = [], False
+        for cb in (d.cb_in, d.cb_out, d.cb_mon):
+            dev, alts = cb.currentData(), cb.currentData(ALTS_ROLE) or {}
+            if dev is not None and dev == alts.get("Windows WASAPI") and "MME" in alts:
+                dev, changed = alts["MME"], True
+            devs.append(dev)
+        if not changed:
             return False
-        picks = []
-        for cb in combos:
-            if cb.currentData() is None or split_name(cb.currentText())[1] != "Windows WASAPI":
-                picks.append(cb.currentIndex())
-                continue
-            j = find_equivalent(cb, cb.currentText(), api="MME")
-            if j is None:
-                return False
-            picks.append(j)
-        devs = [cb.itemData(j) for cb, j in zip(combos, picks)]
         try:
             self.engine.start(*devs, p, latency)
         except Exception:
             return False
-        self._loading = True
-        for cb, j in zip(combos, picks):
-            cb.setCurrentIndex(j)
-        self._loading = False
-        self._update_status()
         return True
 
     def _force_off(self):
@@ -626,18 +608,16 @@ class MainWindow(QMainWindow):
                 if k in self.controls:
                     self._set(k, v)
             d = self.dialog
-            migrate = "latency" not in s  # v1.1.0 以前の設定は MME 指定なので WASAPI 版に移す
             for cb, key in ((d.cb_in, "in"), (d.cb_out, "out"), (d.cb_mon, "monitor_device")):
                 t = s.get(key)
                 if not t:
                     continue
-                if migrate and t != NONE_LABEL:
+                if cb.findText(t) >= 0:
+                    cb.setCurrentText(t)
+                else:  # 以前の「名前  · 方式」形式で保存された設定
                     j = find_equivalent(cb, t)
                     if j is not None:
                         cb.setCurrentIndex(j)
-                        continue
-                if cb.findText(t) >= 0:
-                    cb.setCurrentText(t)
             if s.get("latency") in LATENCY_MODES:
                 d.latency.setValue(s["latency"])
         except Exception:
