@@ -15,29 +15,32 @@ LATENCY_MODES = {"低遅延": (512, 128), "標準": (1024, 256)}
 class Fifo:
     """入力コールバックから出力コールバックへ音を受け渡すバッファ。
 
-    WASAPI などは指定したブロック長を無視して、決まった長さ（10ms 前後）でまとめて
-    受け渡しをするので、実際に来た長さを覚えておき、それに見合う分だけ溜めておく。
+    WASAPI などは 10ms 前後の周期でまとめて受け渡しをし、その周期も数ms 揺れる。
+    実際に来た長さを覚えておき、それに見合う分と揺れに備えた余裕（margin）を溜めておく。
+    溜める量は「標準」と同じ（48kHz で 768 サンプル）から始め、それでも途切れたら少しずつ増やす。
     デバイス間のクロックのずれで溜まりすぎたときだけ古い音を捨て、遅延が伸び続けないようにする。
     """
 
-    def __init__(self, hop):
+    def __init__(self, hop, sr=48000):
         self.buf = np.zeros(0, dtype=np.float32)
         self.hop = hop
         self.max_push = hop
         self.max_pop = hop
+        self.margin = max(0, int(768 * sr / 48000) - 3 * hop)
+        self.margin_step = int(sr * 0.003)
+        self.margin_max = int(sr * 0.05)
         self.primed = False
         self.lock = threading.Lock()
 
     def _target(self):
-        return self.max_push + self.max_pop + self.hop
+        return self.max_push + self.max_pop + self.hop + self.margin
 
     def push(self, x):
         with self.lock:
             self.max_push = max(self.max_push, len(x))
             self.buf = np.concatenate((self.buf, x))
-            # 通常は目標量の前後に収まる。それを大きく超えたらクロックのずれなので目標量まで詰める
             t = self._target()
-            if len(self.buf) > t + self.max_push + self.max_pop:
+            if len(self.buf) > t * 2:
                 self.buf = self.buf[-t:]
 
     def pop(self, n):
@@ -47,8 +50,9 @@ class Fifo:
                 if len(self.buf) < self._target():
                     return np.zeros(n, dtype=np.float32)
                 self.primed = True
-            if len(self.buf) < n:
+            if len(self.buf) < n:  # 途切れた：次から余裕を増やす
                 self.primed = False
+                self.margin = min(self.margin + self.margin_step, self.margin_max)
                 out = np.concatenate((self.buf, np.zeros(n - len(self.buf), dtype=np.float32)))
                 self.buf = self.buf[:0]
                 return out
@@ -134,7 +138,7 @@ class Engine:
         self.dsp = SynthVoice(sr=sr, n_fft=n_fft, hop=hop)
         self.dsp.params.update(params)
         outs = [d for d in (out_dev, mon_dev) if d is not None]
-        self.fifos = [Fifo(hop) for _ in outs]
+        self.fifos = [Fifo(hop, sr) for _ in outs]
         pending = [np.zeros(0, dtype=np.float32)]
 
         def in_cb(indata, frames, t, status):
