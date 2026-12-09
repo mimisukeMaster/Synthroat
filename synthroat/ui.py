@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QMainWindow, QHBoxLayout, QVBoxLayout, QGridLayou
 from . import theme as T
 from .dsp import MODES, WAVES, SCALES, CHORDS, NOTE_NAMES, note_name, normalize_mode
 from .engine import Engine, list_devices, default_input, default_output, split_name, same_device, LATENCY_MODES
-from .presets import (DEFAULTS, PRESETS, PRESET_KEYS, BUILTIN_NAMES, user_presets_path,
+from .presets import (DEFAULTS, PRESETS, PRESET_KEYS, BUILTIN_NAMES, user_presets_path, save_builtin_preset,
                       load_user_presets, save_user_presets)
 from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented, title_label
 
@@ -210,9 +210,11 @@ class DeviceDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, dev=False):
         super().__init__()
-        self.setWindowTitle("Synthroat")
+        # 開発者モード：標準プリセットも上書きでき、presets.py に書き戻す
+        self.dev = dev
+        self.setWindowTitle("Synthroat（開発者モード）" if dev else "Synthroat")
         self.setWindowIcon(QIcon(os.path.join(T.ASSETS, "icon.ico")))
         self.setStyleSheet(T.QSS)
         self.engine = Engine()
@@ -425,7 +427,7 @@ class MainWindow(QMainWindow):
             self.preset_buttons.append(b)
             if select == name:
                 b.setChecked(True)
-            if user:
+            if user or self.dev:
                 cell = QWidget()
                 row = QHBoxLayout(cell)
                 row.setContentsMargins(0, 0, 0, 0)
@@ -433,8 +435,8 @@ class MainWindow(QMainWindow):
                 more = QPushButton("⋮", objectName="more")
                 more.setCursor(Qt.PointingHandCursor)
                 more.setFixedSize(22, 42)
-                more.setToolTip("上書き保存・削除")
-                more.clicked.connect(lambda _=False, n=name, w=more: self._preset_menu(n, w))
+                more.setToolTip("上書き保存・削除" if user else "上書き保存（presets.py に書き込みます）")
+                more.clicked.connect(lambda _=False, n=name, w=more, u=user: self._preset_menu(n, w, u))
                 row.addWidget(b, 1)
                 row.addWidget(more)
                 grid.addWidget(cell, i // 3, i % 3)
@@ -483,8 +485,18 @@ class MainWindow(QMainWindow):
         self._save_user_presets()
         self._rebuild_presets(select=name)
 
-    def _preset_menu(self, name, anchor):
+    def _preset_menu(self, name, anchor, user=True):
         menu = QMenu(self)
+        if not user:  # 開発者モードの標準プリセット
+            overwrite = menu.addAction("上書き保存（presets.py）")
+            if menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft())) == overwrite:
+                try:
+                    save_builtin_preset(name, self._current_preset_params())
+                except OSError as e:
+                    QMessageBox.critical(self, "Synthroat", f"presets.py に書き込めませんでした。\n{e}")
+                    return
+                self._rebuild_presets(select=name)
+            return
         overwrite = menu.addAction("上書き保存")
         delete = menu.addAction("削除")
         chosen = menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))

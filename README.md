@@ -157,6 +157,8 @@ scripts\run-dev.bat
 
 `setup-dev.bat`は、PCに入っているPythonを足がかりに[uv](https://github.com/astral-sh/uv)を用意し、スタンドアロンのPython 3.12と依存関係をリポジトリ内（`.tools`・`.python`・`.venv`）にインストールします。PC本体のPython環境には何も追加されません。
 
+`run-dev.bat`で起動すると開発者モード（タイトルに「開発者モード」と表示）になり、標準プリセットにも ⋮ が付きます。⋮ の「上書き保存（presets.py）」で、いまの設定がそのプリセットの値として`synthroat/presets.py`に書き込まれます。配布版の`Synthroat.exe`では開発者モードになりません。
+
 ### Release
 
 1. `synthroat/__init__.py`の`__version__`を更新してコミットします。

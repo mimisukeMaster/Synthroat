@@ -22,7 +22,9 @@ def main():
     app.setApplicationName("Synthroat")
     app.setApplicationVersion(__version__)
     app.setWindowIcon(QIcon(theme.ASSETS + "/icon.ico"))
-    w = MainWindow()
+    # 開発者モードは scripts\run-dev.bat から --dev 付きで起動したときだけ（配布版の exe では無効）
+    dev = "--dev" in sys.argv and not getattr(sys, "frozen", False)
+    w = MainWindow(dev=dev)
     w.show()
     if "--selftest" in sys.argv:  # ビルド確認用：画面を作れたら 2 秒後に終了する
         QTimer.singleShot(2000, app.quit)
