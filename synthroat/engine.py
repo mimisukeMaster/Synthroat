@@ -8,28 +8,52 @@ from .dsp import SynthVoice
 
 HOP = 256
 
+# 遅延の設定ごとの（FFT長, 1回の処理長）。48kHz 以下での値で、それより高い周波数では倍にする
+LATENCY_MODES = {"低遅延": (512, 128), "標準": (1024, 256)}
+
 
 class Fifo:
-    """入力コールバックから出力コールバックへ音を受け渡すバッファ。"""
+    """入力コールバックから出力コールバックへ音を受け渡すバッファ。
 
-    def __init__(self, max_len):
+    入出力のタイミングのずれで音が溜まると、そのぶん遅延が増え続けるので、
+    keep を超えて溜まった古い音は捨てて、常に遅延を最小限に保つ。
+    """
+
+    def __init__(self, keep):
         self.buf = np.zeros(0, dtype=np.float32)
-        self.max_len = max_len
+        self.keep = keep
         self.lock = threading.Lock()
 
     def push(self, x):
         with self.lock:
             self.buf = np.concatenate((self.buf, x))
-            if len(self.buf) > self.max_len:  # 遅延が溜まったら古い分を捨てる
-                self.buf = self.buf[-self.max_len // 2:]
 
     def pop(self, n):
         with self.lock:
             out = self.buf[:n]
             self.buf = self.buf[n:]
+            if len(self.buf) > self.keep:
+                self.buf = self.buf[-self.keep:]
         if len(out) < n:
             out = np.concatenate((out, np.zeros(n - len(out), dtype=np.float32)))
         return out
+
+
+def is_wasapi(dev):
+    try:
+        return "WASAPI" in sd.query_hostapis()[sd.query_devices(dev)["hostapi"]]["name"]
+    except Exception:
+        return False
+
+
+def _extra(dev):
+    """WASAPI ではサンプリング周波数の違いを自動で変換させる（エラーを防ぐ）。"""
+    if is_wasapi(dev) and hasattr(sd, "WasapiSettings"):
+        try:
+            return sd.WasapiSettings(auto_convert=True)
+        except Exception:
+            return None
+    return None
 
 
 def list_devices():
@@ -38,12 +62,29 @@ def list_devices():
     apis = sd.query_hostapis()
     ins, outs = [], []
     for i, d in enumerate(devs):
-        name = f"{d['name']}  · {apis[d['hostapi']]['name']}"
+        name = f"{d['name']}{SEP}{apis[d['hostapi']]['name']}"
         if d["max_input_channels"] > 0:
             ins.append((i, name))
         if d["max_output_channels"] > 0:
             outs.append((i, name))
     return ins, outs
+
+
+SEP = "  · "
+
+
+def split_name(display):
+    """表示名を（デバイス名, 方式名）に分ける。"""
+    base, _, api = display.rpartition(SEP)
+    return (base, api) if base else (display, "")
+
+
+def same_device(a, b):
+    """方式違いの同じデバイスか。MME は名前を31文字で切るので前方一致で比べる。"""
+    a, b = a.strip(), b.strip()
+    if not a or not b:
+        return False
+    return a == b or (min(len(a), len(b)) >= 31 and (a.startswith(b) or b.startswith(a)))
 
 
 def default_input():
@@ -69,13 +110,16 @@ class Engine:
         self.monitor_vol = 0.8
         self.sr = 0
 
-    def start(self, in_dev, out_dev, mon_dev, params):
+    def start(self, in_dev, out_dev, mon_dev, params, latency="低遅延"):
         self.stop()
         sr = int(sd.query_devices(in_dev)["default_samplerate"])
-        self.dsp = SynthVoice(sr=sr, n_fft=1024 if sr <= 48000 else 2048, hop=HOP)
+        n_fft, hop = LATENCY_MODES.get(latency, LATENCY_MODES["低遅延"])
+        if sr > 48000:
+            n_fft, hop = n_fft * 2, hop * 2
+        self.dsp = SynthVoice(sr=sr, n_fft=n_fft, hop=hop)
         self.dsp.params.update(params)
         outs = [d for d in (out_dev, mon_dev) if d is not None]
-        self.fifos = [Fifo(HOP * 16) for _ in outs]
+        self.fifos = [Fifo(hop * 2) for _ in outs]
 
         def in_cb(indata, frames, t, status):
             y = self.dsp.process(indata[:, 0])
@@ -91,11 +135,11 @@ class Engine:
             for dev, fifo in zip(outs, self.fifos):
                 ch = min(2, sd.query_devices(dev)["max_output_channels"])
                 self.streams.append(sd.OutputStream(
-                    device=dev, samplerate=sr, blocksize=HOP, channels=ch,
-                    dtype="float32", latency="low", callback=make_out_cb(fifo)))
+                    device=dev, samplerate=sr, blocksize=hop, channels=ch, dtype="float32",
+                    latency="low", extra_settings=_extra(dev), callback=make_out_cb(fifo)))
             self.streams.append(sd.InputStream(
-                device=in_dev, samplerate=sr, blocksize=HOP, channels=1,
-                dtype="float32", latency="low", callback=in_cb))
+                device=in_dev, samplerate=sr, blocksize=hop, channels=1, dtype="float32",
+                latency="low", extra_settings=_extra(in_dev), callback=in_cb))
             for s in self.streams:
                 s.start()
         except Exception:

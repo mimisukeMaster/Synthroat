@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QMainWindow, QHBoxLayout, QVBoxLayout, QGridLayou
 
 from . import theme as T
 from .dsp import MODES, WAVES, SCALES, CHORDS, NOTE_NAMES, note_name, normalize_mode
-from .engine import Engine, list_devices, default_input, default_output
+from .engine import Engine, list_devices, default_input, default_output, split_name, same_device, LATENCY_MODES
 from .presets import (DEFAULTS, PRESETS, PRESET_KEYS, BUILTIN_NAMES, user_presets_path,
                       load_user_presets, save_user_presets)
 from .widgets import WoodBody, Panel, Lcd, PowerSwitch, FaderRow, Segmented, title_label
@@ -67,6 +67,26 @@ def is_cable(name):
     return "CABLE" in name.upper()
 
 
+# 同じデバイスが複数の方式で並ぶときに優先する順（WASAPI のほうが遅延が小さい）
+API_ORDER = ("Windows WASAPI", "MME", "Windows DirectSound")
+
+
+def api_rank(display):
+    api = split_name(display)[1]
+    return API_ORDER.index(api) if api in API_ORDER else len(API_ORDER)
+
+
+def find_equivalent(cb, display, api=None):
+    """コンボ内から同じデバイスを探す。api を指定すればその方式、なければ WASAPI 優先。"""
+    base = split_name(display)[0]
+    hits = [i for i in range(cb.count())
+            if cb.itemData(i) is not None and same_device(split_name(cb.itemText(i))[0], base)]
+    if api is not None:
+        hits = [i for i in hits if split_name(cb.itemText(i))[1] == api]
+    hits.sort(key=lambda i: api_rank(cb.itemText(i)))
+    return hits[0] if hits else None
+
+
 class DeviceDialog(QDialog):
     """マイク・送信先・自分の声を聞くデバイスを選ぶダイアログ。"""
 
@@ -100,7 +120,12 @@ class DeviceDialog(QDialog):
         field("自分の声を聞く", self.cb_mon,
               "ノートPCのマイクとスピーカーの組み合わせだと音がループします。その場合はヘッドホンを選ぶか「聞かない」にしてください。")
         lay.addWidget(monitor_row)
-        lay.addSpacing(10)
+        lay.addSpacing(14)
+        self.latency = Segmented(list(LATENCY_MODES))
+        self.latency.setValue("低遅延")
+        self.latency.changed.connect(lambda *_: self.devicesChanged.emit())
+        field("遅延", self.latency,
+              "「低遅延」は声が届くまでの時間が短くなります。音が途切れたりプチプチ鳴ったりするときは「標準」にしてください。")
         row = QHBoxLayout()
         refresh = QPushButton("デバイスを再検出")
         refresh.clicked.connect(self.refresh)
@@ -138,26 +163,30 @@ class DeviceDialog(QDialog):
         self.devicesChanged.emit()
 
     def select_default_input(self):
-        di = default_input()
-        for i in range(self.cb_in.count()):
-            if self.cb_in.itemData(i) == di:
-                self.cb_in.setCurrentIndex(i)
+        self._select_by_index(self.cb_in, default_input())
+
+    @staticmethod
+    def _select_by_index(cb, dev):
+        """デバイス番号で選ぶ。同じデバイスが WASAPI にもあればそちらにする。"""
+        for i in range(cb.count()):
+            if cb.itemData(i) is not None and cb.itemData(i) == dev:
+                j = find_equivalent(cb, cb.itemText(i))
+                cb.setCurrentIndex(i if j is None else j)
+                return True
+        return False
 
     def select_default_monitor(self):
         """Windows の既定の出力（CABLE 以外）を選ぶ。既定が CABLE ならスピーカーかヘッドホンを探す。"""
         cb = self.cb_mon
-        do = default_output()
-        for i in range(cb.count()):
-            if cb.itemData(i) is not None and cb.itemData(i) == do:
-                cb.setCurrentIndex(i)
-                return
+        if self._select_by_index(cb, default_output()):
+            return
         best = None
         for i in range(cb.count()):
             n = cb.itemText(i)
             if cb.itemData(i) is None:
                 continue
-            score = (2 if any(k in n for k in ("Speaker", "スピーカー", "Headphone", "ヘッドホン")) else 0) + \
-                    (1 if "MME" in n else 0)
+            score = (10 if any(k in n for k in ("Speaker", "スピーカー", "Headphone", "ヘッドホン")) else 0) - \
+                    api_rank(n)
             if best is None or score > best[0]:
                 best = (score, i)
         if best:
@@ -166,8 +195,8 @@ class DeviceDialog(QDialog):
     def cable_index(self):
         names = [self.cb_out.itemText(i) for i in range(self.cb_out.count())]
         cable = [i for i, n in enumerate(names) if "CABLE Input" in n]
-        mme = [i for i in cable if "MME" in names[i]]
-        return (mme or cable or [None])[0]
+        cable.sort(key=lambda i: api_rank(names[i]))
+        return (cable or [None])[0]
 
     @staticmethod
     def _fill(cb, items, with_none=False):
@@ -370,7 +399,7 @@ class MainWindow(QMainWindow):
         self.key_cb.setEnabled(mode == "シンセ")
         self.scale_cb.setEnabled(mode == "シンセ")
         self.fixed_cb.setEnabled(mode == "一定")
-        for w in (self.wave_seg, self.chord_cb, self.controls["glide"], self.controls["noise"],
+        for w in (self.wave_seg, self.controls["glide"], self.controls["noise"],
                   self.controls["lifter"]):
             w.setEnabled(synth)
 
@@ -517,16 +546,45 @@ class MainWindow(QMainWindow):
             return
         p = self._params()
         self.engine.monitor_vol = p.pop("monitor")
+        latency = d.latency.value()
         try:
-            self.engine.start(in_dev, out_dev, mon_dev, p)
+            self.engine.start(in_dev, out_dev, mon_dev, p, latency)
         except Exception as e:
-            QMessageBox.critical(self, "開始できませんでした",
-                                 f"{e}\n\n「接続設定」で、3つのデバイスを名前の後ろが同じもの"
-                                 "（例：すべて MME）にそろえると動くことが多いです。")
-            self._force_off()
-            return
+            if not self._fallback_to_mme(p, latency):
+                QMessageBox.critical(self, "開始できませんでした",
+                                     f"{e}\n\n「接続設定」で、3つのデバイスを名前の後ろが同じもの"
+                                     "（例：すべて MME）にそろえると動くことが多いです。")
+                self._force_off()
+                return
         self._set_live(True)
         self._save_settings()
+
+    def _fallback_to_mme(self, p, latency):
+        """WASAPI で開けなかったとき、同じデバイスの MME 版で開き直す。"""
+        d = self.dialog
+        combos = (d.cb_in, d.cb_out, d.cb_mon)
+        if not any(split_name(cb.currentText())[1] == "Windows WASAPI" for cb in combos):
+            return False
+        picks = []
+        for cb in combos:
+            if cb.currentData() is None or split_name(cb.currentText())[1] != "Windows WASAPI":
+                picks.append(cb.currentIndex())
+                continue
+            j = find_equivalent(cb, cb.currentText(), api="MME")
+            if j is None:
+                return False
+            picks.append(j)
+        devs = [cb.itemData(j) for cb, j in zip(combos, picks)]
+        try:
+            self.engine.start(*devs, p, latency)
+        except Exception:
+            return False
+        self._loading = True
+        for cb, j in zip(combos, picks):
+            cb.setCurrentIndex(j)
+        self._loading = False
+        self._update_status()
+        return True
 
     def _force_off(self):
         self.power.blockSignals(True)
@@ -562,9 +620,20 @@ class MainWindow(QMainWindow):
                 if k in self.controls:
                     self._set(k, v)
             d = self.dialog
+            migrate = "latency" not in s  # v1.1.0 以前の設定は MME 指定なので WASAPI 版に移す
             for cb, key in ((d.cb_in, "in"), (d.cb_out, "out"), (d.cb_mon, "monitor_device")):
-                if s.get(key) and cb.findText(s[key]) >= 0:
-                    cb.setCurrentText(s[key])
+                t = s.get(key)
+                if not t:
+                    continue
+                if migrate and t != NONE_LABEL:
+                    j = find_equivalent(cb, t)
+                    if j is not None:
+                        cb.setCurrentIndex(j)
+                        continue
+                if cb.findText(t) >= 0:
+                    cb.setCurrentText(t)
+            if s.get("latency") in LATENCY_MODES:
+                d.latency.setValue(s["latency"])
         except Exception:
             pass
         self._loading = False
@@ -573,7 +642,8 @@ class MainWindow(QMainWindow):
     def _save_settings(self):
         d = self.dialog
         data = dict(params=self._params(), **{"in": d.cb_in.currentText(), "out": d.cb_out.currentText(),
-                                              "monitor_device": d.cb_mon.currentText()})
+                                              "monitor_device": d.cb_mon.currentText(),
+                                              "latency": d.latency.value()})
         try:
             os.makedirs(os.path.dirname(SETTINGS_PATH), exist_ok=True)
             with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
