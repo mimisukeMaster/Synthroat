@@ -32,7 +32,7 @@ PRESETS = [
     ("合唱", _p(mode="シンセ", wave="スーパーソウ", chord="パワーコード", scale="マイナー", shift=-12,
               glide=0.25, formant=0.9, noise=0.12, lifter=45)),
     ("宇宙人", _p(mode="シンセ", chord="sus4", shift=7, glide=0.7, formant=1.4, noise=0.2, lifter=30)),
-    ("匿名インタビュー", _p(mode="ソース", shift=6, formant=1.25, muffle=0.3)),
+    ("匿名インタビュー", _p(mode="ソース", shift=-6, chord="オクターブ", formant=1.25, muffle=0.3)),
     ("ヘリウム", _p(mode="ソース", shift=12, formant=1.5)),
     ("巨人", _p(mode="ソース", shift=-12, formant=0.75, muffle=0.2)),
 ]
