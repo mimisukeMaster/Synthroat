@@ -9,7 +9,7 @@ from .dsp import SynthVoice
 SEP = "  · "  # 以前の表示名（「デバイス名  · 方式名」）の区切り。古い設定の読み込みに使う
 
 # 遅延の設定ごとの（FFT長, 1回の処理長）。48kHz 以下での値で、それより高い周波数では倍にする
-LATENCY_MODES = {"低遅延": (512, 128), "標準": (1024, 256)}
+LATENCY_MODES = {"標準": (1024, 256), "低遅延": (512, 128)}
 
 
 class Fifo:
@@ -157,10 +157,10 @@ class Engine:
         self.monitor_vol = 0.8
         self.sr = 0
 
-    def start(self, in_dev, out_dev, mon_dev, params, latency="低遅延"):
+    def start(self, in_dev, out_dev, mon_dev, params, latency="標準"):
         self.stop()
         sr = int(sd.query_devices(in_dev)["default_samplerate"])
-        n_fft, hop = LATENCY_MODES.get(latency, LATENCY_MODES["低遅延"])
+        n_fft, hop = LATENCY_MODES.get(latency, LATENCY_MODES["標準"])
         if sr > 48000:
             n_fft, hop = n_fft * 2, hop * 2
         self.dsp = SynthVoice(sr=sr, n_fft=n_fft, hop=hop)

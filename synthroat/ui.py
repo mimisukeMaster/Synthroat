@@ -104,10 +104,10 @@ class DeviceDialog(QDialog):
         lay.addWidget(monitor_row)
         lay.addSpacing(14)
         self.latency = Segmented(list(LATENCY_MODES))
-        self.latency.setValue("低遅延")
+        self.latency.setValue("標準")
         self.latency.changed.connect(lambda *_: self.devicesChanged.emit())
         field("遅延", self.latency,
-              "「低遅延」は声が届くまでの時間が短くなります。音が途切れたりプチプチ鳴ったりするときは「標準」にしてください。")
+              "「低遅延」にすると声が届くまでの時間が約10ms短くなりますが、声の拾い方と音質は「標準」より少し粗くなります。")
         row = QHBoxLayout()
         refresh = QPushButton("デバイスを再検出")
         refresh.clicked.connect(self.refresh)
